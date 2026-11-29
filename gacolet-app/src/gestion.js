@@ -1542,6 +1542,8 @@ module.exports = function (app, { db, wrap, root }) {
         const k = nk(f.name), pm = String(f.perMonth || ""), m = pm.match(/\d+/); if (!k || /^gabriel|^agence gacolet/.test(k)) continue;
         const inPlan = plan.find(c => nk(c.client) === k || nk(c.client).includes(k) || k.includes(nk(c.client)));
         if (f.archived) { if (inPlan) inPlan.archived = true; continue; }
+        // Client en pack Meta seul (publicité, pas de publications à tenir) : jamais dans cet onglet
+        const sv = Object.keys(f.services || {}); if (sv.length && sv.every(x => x === "meta" || x === "50")) continue;
         if (inPlan || !m) continue;
         const total = Number(m[0]), dv = pm.match(/dont\s*(\d+)\s*(vid|r[ée]el)/i) || pm.match(/\(\s*(\d+)\s*r[ée]els?/i), vids = dv ? Number(dv[1]) : /^\s*\d+\s*r[ée]els?/i.test(pm) ? total : 0;
         plan.push({ client: f.name, blogId: "", stat: Math.max(0, total - vids), video: Math.min(vids, total), auto: true }); } } catch (e) {} }
