@@ -1530,6 +1530,7 @@ module.exports = function (app, { db, wrap, root }) {
     txt = txt.split("\n").filter(l => l && !l.startsWith(name + "=")).join("\n") + "\n" + name + "='" + val + "'\n"; fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); process.env[name] = val; };
   require("./production")({ app, auth, wrap, db, current, put, pubPlan: PUB_PLAN, persistKey, upDir: DIR, macAuth: (req, res, next) => descKeyOk(req) ? (req.user = { name: "Mac des descriptions", role: "owner" }, next()) : deployAuth(req, res, next) });
   require("./metaads")({ app, auth, ownerOnly, wrap, db, put, current, persistKey });
+  require("./refs")({ app, auth, wrap, db, current, put, upDir: DIR, macAuth: (req, res, next) => descKeyOk(req) ? (req.user = { name: "Mac de montage", role: "owner" }, next()) : deployAuth(req, res, next) });
   app.post("/api/g-pubkind", auth, wrap(async (req, res) => { const b = req.body || {}, id = String(b.id || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 40); if (!id) return res.status(400).json({ error: "Publication inconnue." });
     await put("_pubkind", id, { sub: b.sub === "bio" ? "bio" : "parle", by: (req.user && req.user.name) || "", at: new Date().toISOString() }); pubCache.clear(); res.json({ ok: true }); }));
   app.get("/api/g-pubs", auth, wrap(async (req, res) => {
