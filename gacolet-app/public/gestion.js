@@ -2541,9 +2541,13 @@ function mediaSize(n, f){ const d = (f.w && f.h) ? f.w + "/" + f.h : MEDIA_DIM[f
 function mediaKeep(key, make){ let n = key ? MEDIA_KEEP.get(key) : null; if (!n) n = make(); if (key && MEDIA_NEXT) MEDIA_NEXT.set(key, n); return n; }
 function mediaBegin(){ MEDIA_NEXT = new Map(); }
 function mediaEnd(){ if (MEDIA_NEXT){ MEDIA_KEEP = MEDIA_NEXT; MEDIA_NEXT = null; } }
-// Une image qui finit de charger ne ramène en bas que si on y était déjà
-function mediaStick(list){ list.querySelectorAll("img,video").forEach(x => { if (x.tagName === "IMG" ? x.complete : x.readyState >= 1) return;
-  x.addEventListener(x.tagName === "IMG" ? "load" : "loadedmetadata", () => { if (list.scrollHeight - list.scrollTop - list.clientHeight - x.offsetHeight < 160) list.scrollTop = list.scrollHeight; }, { once: true }); }); }
+// Conversation collée en bas tant qu'on y est : images, vidéos, clavier ou nouveaux messages qui arrivent ne la décalent plus (29/11/2026)
+function mediaStick(list, bottom){ list._stick = bottom !== false;
+  const go = () => { if (list._stick && list.isConnected) list.scrollTop = list.scrollHeight; };
+  list.addEventListener("scroll", () => { list._stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80; }, { passive: true });
+  if (window.ResizeObserver){ const ro = new ResizeObserver(go); ro.observe(list); [...list.children].forEach(c => ro.observe(c)); }
+  list.querySelectorAll("img,video").forEach(x => x.addEventListener(x.tagName === "IMG" ? "load" : "loadedmetadata", go, { once: true }));
+  go(); }
 /* Photo en grand dans l'appli (plus d'ouverture dans le navigateur) */
 function photoView(url, name){
   document.querySelectorAll(".ph-view").forEach(x => x.remove());
@@ -3201,7 +3205,7 @@ function vMessagerie(root){
   const ty = el("div","wa-typing"); ty.id = "wa-typing"; ty.hidden = true; ty.append(el("i"), el("i"), el("i"), el("span")); list.appendChild(ty);
   main.appendChild(list);
   const down = el("button","wa-down"); down.type = "button"; down.setAttribute("aria-label","Aller aux derniers messages"); down.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  down.onclick = () => { list.scrollTop = list.scrollHeight; };
+  down.onclick = () => { list._stick = true; list.scrollTo({ top: list.scrollHeight, behavior: "smooth" }); };
   list.addEventListener("scroll", () => down.classList.toggle("on", list.scrollHeight - list.scrollTop - list.clientHeight > 240), { passive: true });
   main.appendChild(down);
 
@@ -3255,11 +3259,11 @@ function vMessagerie(root){
   /* Flèche « derniers messages » toujours 12 px au-dessus de la saisie, quelle que soit sa hauteur (téléphone, réponse, pièces jointes) */
   const placeDown = () => { down.style.bottom = (form.offsetHeight + 12) + "px"; }; placeDown(); if (window.ResizeObserver) new ResizeObserver(placeDown).observe(form);
   wrap.append(side, main); root.appendChild(wrap);
-  mediaEnd(); mediaStick(list);
-  const same = keep && keep.ch === ch;
-  if (same && !keep.bottom) list.scrollTop = keep.top; else list.scrollTop = list.scrollHeight;
+  mediaEnd();
+  const same = keep && keep.ch === ch, held = same && !keep.bottom;
+  if (held) list.scrollTop = keep.top; mediaStick(list, !held);
   requestAnimationFrame(() => { const l = document.getElementById("chat-list");
-    if (l){ if (!same || keep.bottom) l.scrollTo({ top: l.scrollHeight, behavior: "auto" }); else l.scrollTop = keep.top; }
+    if (l){ if (l._stick) l.scrollTop = l.scrollHeight; else if (held) l.scrollTop = keep.top; }
     if (ta.value) fit();
     if (keepIn && same){ ta.focus({ preventScroll: true }); try { ta.setSelectionRange(keepIn.a, keepIn.b); } catch(e){} }
     liveFill(); });
@@ -5256,8 +5260,8 @@ async function agIcsBox(){
   const fit = () => { raf = 0; const b = document.body, mob = matchMedia("(max-width:900px)").matches;
     const kb = mob && b.classList.contains("chat-full") && window.innerHeight - vv.height > 120 && document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
     if (kb){ b.style.setProperty("--kbh", vv.height + "px"); b.style.setProperty("--kbt", vv.offsetTop + "px"); }
-    if (kb !== b.classList.contains("kb")){ b.classList.toggle("kb", kb); const ms = document.querySelector(".wa-msgs"); if (ms) ms.scrollTop = ms.scrollHeight; } };
+    if (kb !== b.classList.contains("kb")){ b.classList.toggle("kb", kb); if (!kb) window.scrollTo(0, 0); const ms = document.querySelector(".wa-msgs"); if (ms) ms.scrollTop = ms.scrollHeight; } };
   const ask = () => { if (!raf) raf = requestAnimationFrame(fit); };
-  vv.addEventListener("resize", ask); vv.addEventListener("scroll", ask); document.addEventListener("focusin", () => setTimeout(ask, 50)); document.addEventListener("focusout", () => setTimeout(ask, 50));
+  vv.addEventListener("resize", ask); vv.addEventListener("scroll", ask); document.addEventListener("focusin", () => setTimeout(ask, 50)); document.addEventListener("focusout", () => { setTimeout(ask, 50); setTimeout(ask, 400); });
 })();
 

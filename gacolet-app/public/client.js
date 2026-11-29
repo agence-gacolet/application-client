@@ -485,9 +485,13 @@ function mediaSize(n, f){ const d = (f.w && f.h) ? f.w + "/" + f.h : MEDIA_DIM[f
 function mediaKeep(key, make){ let n = key ? MEDIA_KEEP.get(key) : null; if (!n) n = make(); if (key && MEDIA_NEXT) MEDIA_NEXT.set(key, n); return n; }
 function mediaBegin(){ MEDIA_NEXT = new Map(); }
 function mediaEnd(){ if (MEDIA_NEXT){ MEDIA_KEEP = MEDIA_NEXT; MEDIA_NEXT = null; } }
-// Une image qui finit de charger ne ramène en bas que si on y était déjà
-function mediaStick(list){ list.querySelectorAll("img,video").forEach(x => { if (x.tagName === "IMG" ? x.complete : x.readyState >= 1) return;
-  x.addEventListener(x.tagName === "IMG" ? "load" : "loadedmetadata", () => { if (list.scrollHeight - list.scrollTop - list.clientHeight - x.offsetHeight < 160) list.scrollTop = list.scrollHeight; }, { once: true }); }); }
+// Conversation collée en bas tant qu'on y est : images, vidéos, clavier ou nouveaux messages qui arrivent ne la décalent plus (29/11/2026)
+function mediaStick(list, bottom){ list._stick = bottom !== false;
+  const go = () => { if (list._stick && list.isConnected) list.scrollTop = list.scrollHeight; };
+  list.addEventListener("scroll", () => { list._stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80; }, { passive: true });
+  if (window.ResizeObserver){ const ro = new ResizeObserver(go); ro.observe(list); [...list.children].forEach(c => ro.observe(c)); }
+  list.querySelectorAll("img,video").forEach(x => x.addEventListener(x.tagName === "IMG" ? "load" : "loadedmetadata", go, { once: true }));
+  go(); }
 // GIF (GIPHY), comme côté équipe : recherche, clic = envoi
 function gifPicker(ch){
   if (S.f && S.f.preview){ toast("Aperçu de l’agence : rien n’est envoyé."); return; }
@@ -673,8 +677,8 @@ function vMessagerie(root){
   main.ondragleave = () => main.classList.remove("drop");
   main.ondrop = e => { e.preventDefault(); main.classList.remove("drop"); if (e.dataTransfer.files.length) addFiles("chat", e.dataTransfer.files); };
   main.appendChild(form); wrap.append(side, main); root.appendChild(wrap);
-  mediaEnd(); mediaStick(list);
-  requestAnimationFrame(() => { list.scrollTop = stay >= 0 ? stay : list.scrollHeight; if (ta.value){ ta.style.height = "auto"; ta.style.height = Math.min(140, ta.scrollHeight) + "px"; } });
+  mediaEnd(); if (stay >= 0) list.scrollTop = stay; mediaStick(list, stay < 0);
+  requestAnimationFrame(() => { if (list._stick) list.scrollTop = list.scrollHeight; else list.scrollTop = stay; if (ta.value){ ta.style.height = "auto"; ta.style.height = Math.min(140, ta.scrollHeight) + "px"; } });
 }
 
 /* ---------- Visio mensuelle avec l’agence ---------- */
@@ -1069,7 +1073,7 @@ function startPoll(){ clearInterval(poll); poll = setInterval(() => { if (docume
     if (kb){ b.style.setProperty("--kbh", vv.height + "px"); b.style.setProperty("--kbt", vv.offsetTop + "px"); }
     if (kb !== b.classList.contains("kb")){ b.classList.toggle("kb", kb); if (!kb) window.scrollTo(0, 0); const ms = document.querySelector(".wa-msgs"); if (ms) ms.scrollTop = ms.scrollHeight; } };
   const ask = () => { if (!raf) raf = requestAnimationFrame(fit); };
-  vv.addEventListener("resize", ask); vv.addEventListener("scroll", ask); document.addEventListener("focusin", () => setTimeout(ask, 50)); document.addEventListener("focusout", () => setTimeout(ask, 50));
+  vv.addEventListener("resize", ask); vv.addEventListener("scroll", ask); document.addEventListener("focusin", () => setTimeout(ask, 50)); document.addEventListener("focusout", () => { setTimeout(ask, 50); setTimeout(ask, 400); });
 })();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && TOKEN && S.d) { reloadMe().then(() => render()).catch(() => {}); loadFeed().catch(() => {}); } });
 $("#logout").onclick = () => confirmBox("Se déconnecter ?", "Il faudra saisir à nouveau votre code sur cet appareil.", "Se déconnecter", async () => { if (pushOn()) await pushDisable(true); TOKEN = null; ls.del("gc-token"); ls.del(CACHE_KEY); start(); });
