@@ -1536,6 +1536,15 @@ module.exports = function (app, { db, wrap, root }) {
   app.get("/api/g-pubs", auth, wrap(async (req, res) => {
     const mk = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? req.query.month : new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }).slice(0, 7);
     const plan = PUB_PLAN.map(([client, blogId, stat, video]) => ({ client, blogId, stat, video }));
+    // Nouveaux clients ajoutés seuls : toute fiche client active dont « Publications / mois » donne un nombre (« 8 (dont 4 vidéos) », « 8 réels »)
+    { const nk = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\b(l|la|le|les)\b/g, " ").replace(/\s+/g, " ").trim();
+      try { for (const r of await db.all("SELECT data FROM docs WHERE col = 'clients' AND deleted = 0")) { let f; try { f = JSON.parse(r.data || "{}"); } catch (e) { continue; }
+        const k = nk(f.name), pm = String(f.perMonth || ""), m = pm.match(/\d+/); if (!k || /^gabriel|^agence gacolet/.test(k)) continue;
+        const inPlan = plan.find(c => nk(c.client) === k || nk(c.client).includes(k) || k.includes(nk(c.client)));
+        if (f.archived) { if (inPlan) inPlan.archived = true; continue; }
+        if (inPlan || !m) continue;
+        const total = Number(m[0]), dv = pm.match(/dont\s*(\d+)\s*(vid|r[ée]el)/i) || pm.match(/\(\s*(\d+)\s*r[ée]els?/i), vids = dv ? Number(dv[1]) : /^\s*\d+\s*r[ée]els?/i.test(pm) ? total : 0;
+        plan.push({ client: f.name, blogId: "", stat: Math.max(0, total - vids), video: Math.min(vids, total), auto: true }); } } catch (e) {} }
     const token = process.env.METRICOOL_USER_TOKEN; if (!token) return res.json({ ok: false, reason: "no-token", month: mk, plan });
     const hit = pubCache.get(mk); if (hit && Date.now() - hit.at < 60000 && !req.query.fresh) return res.json(hit.data);
     const [y, m] = mk.split("-").map(Number), last = new Date(y, m, 0).getDate(), userId = process.env.METRICOOL_USER_ID || "4634230", today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
@@ -1571,7 +1580,8 @@ module.exports = function (app, { db, wrap, root }) {
           if (!done && d >= today && (!out.next || d < out.next)) out.next = d; });
       } catch (e) { out.err = "Metricool injoignable"; }
       return out; };
-    const rows = await Promise.all(plan.map(one));
+    // Client en fin de collaboration : gardé le mois où il a encore des publications, retiré ensuite
+    const rows = (await Promise.all(plan.map(one))).filter(r => !r.archived || r.items.length);
     // Type de réel (parlé ou « lire la bio ») : Metricool ne le sait pas, il est choisi dans l'appli et gardé ici
     await Promise.all(rows.flatMap(r => r.items.filter(x => x.kind === "reel" && x.id).map(async x => { try { const k = await current("_pubkind", x.id); x.sub = k && k.sub === "bio" ? "bio" : "parle"; } catch (e) { x.sub = "parle"; } })));
     // Décisions du client dans son espace (validée, modification demandée, refusée), dernière par publication
