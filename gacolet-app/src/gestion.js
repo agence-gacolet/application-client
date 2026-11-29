@@ -1524,7 +1524,7 @@ module.exports = function (app, { db, wrap, root }) {
   const PUB_PLAN = [["AR Climatisation", "6347688", 0, 4], ["Bonobo", "6377343", 6, 2], ["Delta Sud Formation", "6072162", 4, 4], ["Flora Design", "6845665", 0, 4],
     ["France Étanchéité", "6077200", 4, 4], ["Gaufrement Bon", "6000998", 4, 4], ["La Vie La Construction", "6000767", 8, 4], ["Le Petit Mas", "7628911", 0, 4],
     ["Locamex", "6000991", 8, 4], ["Meyer-Pic", "6636223", 4, 4], ["Only Clean", "7446043", 4, 4], ["Paillotte Bassamoise", "6245450", 8, 4], ["Sport Défense", "6225588", 4, 4], ["Insolent", "7917371", 0, 4]];
-  const pubCache = new Map();
+  const pubCache = new Map(); let pubBrands = { at: 0, list: [] };
   // Dépôt de productions (descriptions Claude + programmation Metricool)
   const persistKey = (name, val) => { const ENV = path.join(root, ".env"); let txt = ""; try { txt = fs.readFileSync(ENV, "utf8"); } catch (e) {}
     txt = txt.split("\n").filter(l => l && !l.startsWith(name + "=")).join("\n") + "\n" + name + "='" + val + "'\n"; fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); process.env[name] = val; };
@@ -1536,8 +1536,17 @@ module.exports = function (app, { db, wrap, root }) {
     const mk = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? req.query.month : new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }).slice(0, 7);
     const plan = PUB_PLAN.map(([client, blogId, stat, video]) => ({ client, blogId, stat, video }));
     const token = process.env.METRICOOL_USER_TOKEN; if (!token) return res.json({ ok: false, reason: "no-token", month: mk, plan });
-    const hit = pubCache.get(mk); if (hit && Date.now() - hit.at < 3 * 60000 && !req.query.fresh) return res.json(hit.data);
+    const hit = pubCache.get(mk); if (hit && Date.now() - hit.at < 60000 && !req.query.fresh) return res.json(hit.data);
     const [y, m] = mk.split("-").map(Number), last = new Date(y, m, 0).getDate(), userId = process.env.METRICOOL_USER_ID || "4634230", today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+    // Client sans marque dans le plan : retrouvée seule (code client relié, sinon marque Metricool du même nom), pour qu'un nouveau client ne reste jamais à zéro
+    const nz = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\b(l|la|le|les)\b/g, " ").replace(/\s+/g, " ").trim();
+    if (plan.some(c => !c.blogId)) { let brands = pubBrands.list;
+      if (Date.now() - pubBrands.at > 600000) { try { const r = await fetch("https://app.metricool.com/api/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": token, Accept: "application/json" } });
+        const j = r.ok ? await r.json() : null, arr = Array.isArray(j) ? j : (j && j.data) || []; if (arr.length) { brands = arr.filter(b => b && b.id && !b.deleted).map(b => ({ n: nz(b.label || b.title), id: String(b.id) })); pubBrands = { at: Date.now(), list: brands }; } } catch (e) {} }
+      for (const c of plan.filter(c => !c.blogId)) { const k = nz(c.client); let id = "";
+        try { const cl = (await db.all("SELECT name, metricool_blog_id FROM clients WHERE metricool_blog_id <> ''")).find(x => nz(x.name) === k); if (cl) id = String(cl.metricool_blog_id); } catch (e) {}
+        if (!id) { const b = brands.find(b => b.n === k) || brands.find(b => b.n.includes(k) || k.includes(b.n)); if (b) id = b.id; }
+        c.blogId = id; } }
     const one = async c => { const out = Object.assign({}, c, { statDone: 0, statSched: 0, vidDone: 0, vidSched: 0, next: "", err: "", items: [] }); if (!c.blogId) { out.err = "pas de marque Metricool"; return out; }
       try { const q = new URLSearchParams({ blogId: c.blogId, userId, start: mk + "-01T00:00:00", end: mk + "-" + String(last).padStart(2, "0") + "T23:59:59", timezone: "Europe/Paris" });
         const r = await fetch("https://app.metricool.com/api/v2/scheduler/posts?" + q, { headers: { "X-Mc-Auth": token, Accept: "application/json" } }); if (!r.ok) { out.err = "Metricool " + r.status; return out; }
@@ -1551,10 +1560,12 @@ module.exports = function (app, { db, wrap, root }) {
           const vid = t === "REEL" || t === "TRIAL_REEL" || (!t && Array.isArray(p.media) && p.media.some(u => /\.(mp4|mov|webm)(\?|$)/i.test(u)));
           const done = prov.status === "PUBLISHED", d = ((p.publicationDate && p.publicationDate.dateTime) || "").slice(0, 10);
           // Étiquette Metricool « Paul Audio » (ou « PA ») : si le client en utilise, seules les vidéos étiquetées comptent comme vidéos Paul Audio
-          if (vid) done ? out.vidDone++ : out.vidSched++; else done ? out.statDone++ : out.statSched++;
+          // Non publiée et date passée (refusée, bloquée en validation, en erreur) : ni publiée ni programmée
+          const stale = !done && d && d < today;
+          if (!stale) { if (vid) done ? out.vidDone++ : out.vidSched++; else done ? out.statDone++ : out.statSched++; }
           // Détail pour la fiche récap du client (Publications) : date, type, état Metricool, début du texte, lien publié
           const nImg = (Array.isArray(p.media) ? p.media : []).filter(u => !/\.(mp4|mov|webm|pdf)(\?|$)/i.test(u)).length;
-          out.items.push({ id: String(p.id || ""), kind: vid ? "reel" : nImg > 1 ? "carrousel" : "statique", nImg, d: (p.publicationDate && p.publicationDate.dateTime) || "", vid, st: done ? "done" : /ERROR|FAIL/i.test(prov.status || "") ? "err" : "sched", net: prov.network || main,
+          out.items.push({ id: String(p.id || ""), kind: vid ? "reel" : nImg > 1 ? "carrousel" : "statique", nImg, d: (p.publicationDate && p.publicationDate.dateTime) || "", vid, st: done ? "done" : /ERROR|FAIL/i.test(prov.status || "") ? "err" : stale ? "late" : "sched", net: prov.network || main,
             text: String(p.text || "").replace(/\s+/g, " ").trim().slice(0, 140), url: prov.publicUrl || prov.link || "", img: (Array.isArray(p.media) ? p.media : []).find(u => /\.(jpe?g|png|webp)(\?|$)/i.test(u)) || "" });
           if (!done && d >= today && (!out.next || d < out.next)) out.next = d; });
       } catch (e) { out.err = "Metricool injoignable"; }

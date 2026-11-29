@@ -1920,7 +1920,7 @@ function pubRecap(r, mk, ok){
     const t = el("h3", null, r.client + ", " + monthLabel(mk)); t.id = "mtitle"; m.appendChild(t);
     const items = (r.items || []).slice().sort((a, b) => (a.d || "").localeCompare(b.d || "")), decs = r.decisions || [];
     const n = (f) => items.filter(f).length, refused = decs.filter(d => d.status === "no"), mods = decs.filter(d => d.status === "mod");
-    const k = el("div","pr-kpis"); [[n(x => x.st === "done"), "postées"], [n(x => x.st === "sched"), "programmées"], [refused.length, "refusées"], [mods.length, "à modifier"]].concat(n(x => x.st === "err") ? [[n(x => x.st === "err"), "en erreur"]] : [])
+    const k = el("div","pr-kpis"); [[n(x => x.st === "done"), "postées"], [n(x => x.st === "sched"), "programmées"], [refused.length, "refusées"], [mods.length, "à modifier"]].concat(n(x => x.st === "err") ? [[n(x => x.st === "err"), "en erreur"]] : []).concat(n(x => x.st === "late") ? [[n(x => x.st === "late"), "non publiées"]] : [])
       .forEach(([v, l]) => { const c = el("div","pr-kpi"); c.append(el("b", null, String(v)), el("span", null, l)); k.appendChild(c); }); m.appendChild(k);
     { const pl = (Number(r.stat) || 0) + (Number(r.video) || 0), dn = (r.statDone || 0) + (r.vidDone || 0); m.appendChild(el("p","muted", "Prévu au mois : " + pl + " post" + (pl > 1 ? "s" : "") + ". Publié" + (dn > 1 ? "s" : "") + " : " + dn + ".")); }
     { const KL = { carrousel: "Carrousel", parle: "Réel parlé", bio: "Réel lire la bio", statique: "Post statique" }, kOf = x => x.kind === "reel" ? (x.sub === "bio" ? "bio" : "parle") : x.kind || (x.vid ? "parle" : "statique");
@@ -1937,7 +1937,7 @@ function pubRecap(r, mk, ok){
     else if (r.err) m.appendChild(el("p","empty", r.err));
     else if (!items.length) m.appendChild(el("p","empty","Rien de posté ni de programmé ce mois-ci."));
     else { const ul = el("ul","pr-list"); items.forEach(x => { const li = el("li");
-        li.append(el("span","pill " + (x.st === "done" ? "ok" : x.st === "err" ? "l3" : "l1"), x.st === "done" ? "Postée" : x.st === "err" ? "Erreur" : "Programmée"));
+        li.append(el("span","pill " + (x.st === "done" ? "ok" : x.st === "err" || x.st === "late" ? "l3" : "l1"), x.st === "done" ? "Postée" : x.st === "err" ? "Erreur" : x.st === "late" ? "Non publiée" : "Programmée"));
         if (x.img){ const im = el("img","pr-th"); im.src = x.img; im.alt = ""; im.loading = "lazy"; li.appendChild(im); } else li.appendChild(el("span","pr-th pr-th-v", x.vid ? "▶" : ""));
         const k = m.__kOf(x), kp = el(x.kind === "reel" && x.id ? "button" : "span","pr-kind" + (k === "bio" ? " bio" : ""), m.__KL[k] + (x.kind === "carrousel" && x.nImg ? ", " + x.nImg + " visuels" : ""));
         if (kp.tagName === "BUTTON"){ kp.type = "button"; kp.title = "Cliquer pour passer en " + (k === "bio" ? "réel parlé" : "réel lire la bio");
@@ -2076,8 +2076,8 @@ function vPublications(root){
     td(tr, r.err ? el("span","note", r.err) : r.next ? fmtD(r.next) : "","nw"); tb.appendChild(tr); });
   const band2 = el("tr","band"); const c = el("td"); c.colSpan = 4; c.textContent = "TOTAL : " + totP + " POSTS PRÉVUS" + (R.ok ? ", " + (tot("statDone") + tot("vidDone")) + " PUBLIÉS, " + (tot("statSched") + tot("vidSched")) + " PROGRAMMÉS" : ""); band2.appendChild(c); tb.appendChild(band2);
   root.appendChild(w);
-  if (R.ok) root.appendChild(el("p","note", "Lu dans Metricool à " + hhmm(new Date(R.at)) + ". Se met à jour toutes les 3 minutes tant que la page est ouverte, ou avec Actualiser. Les compteurs repartent de zéro chaque 1er du mois."));
-  if (cur && R.ok){ clearTimeout(window.__pubT); window.__pubT = setTimeout(() => { if (S.view === "publications") { loadPubs(mk, true); } }, 3 * 60000); }
+  if (R.ok) root.appendChild(el("p","note", "Lu dans Metricool à " + hhmm(new Date(R.at)) + ". Se met à jour chaque minute tant que la page est ouverte, ou avec Actualiser. Les compteurs repartent de zéro chaque 1er du mois."));
+  if (cur && R.ok){ clearTimeout(window.__pubT); window.__pubT = setTimeout(() => { if (S.view === "publications") { loadPubs(mk, true); } }, 60000); }
 }
 
 /* ---------- Calendrier clients (Clara) ---------- */
