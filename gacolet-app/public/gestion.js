@@ -5232,6 +5232,8 @@ render();
 
 })();
 /* Agenda : raccourcis clavier comme Google Agenda (J jour, S ou W semaine, M mois, L liste, T aujourd'hui, flèches ou N/P et J/K pour avancer et reculer, C créer) */
+/* Accès pour les rubriques chargées à part (refs.js, 29/11/2026) */
+window.GCX = { VIEWS, NAV_GROUPS, ICONS, SHORT, RENDER, el, head, btn, segm, fmtD, toast, writable, skeleton, renderSoon, render, fromHash, get S(){ return S; } };
 const AG_KEYS = {};
 document.addEventListener("keydown", e => {
   if (S.view !== "agenda" || e.metaKey || e.ctrlKey || e.altKey || document.querySelector("#overlay.open")) return;

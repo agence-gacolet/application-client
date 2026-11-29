@@ -2,7 +2,8 @@
    Fichier à part de gestion.js (chargé juste après) : il ajoute la rubrique « Réfs » dans Production.
    Le Mac de montage fait l'analyse (outils-mac/refs/worker.js) : téléchargement, plans, transcription, fiche rédigée par Claude Code. */
 (function(){
-  if (typeof VIEWS === "undefined" || typeof RENDER === "undefined") return;
+  const G = window.GCX; if (!G) return;
+  const { VIEWS, NAV_GROUPS, ICONS, SHORT, RENDER, el, head, btn, segm, fmtD, toast, writable, skeleton, renderSoon, render, fromHash } = G;
   if (!VIEWS.some(v => v[0] === "refs")) VIEWS.push(["refs","Réfs décortiquées"]);
   const prod = NAV_GROUPS.find(g => g[0] === "Production"); if (prod && !prod[1].includes("refs")) prod[1].splice(Math.max(0, prod[1].indexOf("tournage")), 0, "refs");
   ICONS.refs = '<rect x="3" y="5" width="13" height="14" rx="1.5"/><path d="M3 9h13M3 15h13M7 5v4M12 5v4M7 15v4M12 15v4"/><circle cx="17.5" cy="15.5" r="3.2"/><path d="m20 18 2 2"/>';
@@ -18,10 +19,10 @@
   function load(){
     if (R.loading) return; R.loading = true;
     GC.api("GET","/api/g-refs").then(r => { R.items = r.items || []; R.mac = r.mac || ""; R.loaded = true; })
-      .catch(() => { R.loaded = true; }).then(() => { R.loading = false; if (S.view === "refs") renderSoon(); poll(); });
+      .catch(() => { R.loaded = true; }).then(() => { R.loading = false; if (G.S.view === "refs") renderSoon(); poll(); });
   }
   // Tant qu'une réf est en cours, on relit la liste toutes les 15 s
-  function poll(){ clearTimeout(R.t); if (S.view === "refs" && R.items.some(x => x.status === "wait" || x.status === "run")) R.t = setTimeout(load, 15000); }
+  function poll(){ clearTimeout(R.t); if (G.S.view === "refs" && R.items.some(x => x.status === "wait" || x.status === "run")) R.t = setTimeout(load, 15000); }
   function loadFull(id){
     if (R.full[id] && R.full[id].status === "done") return;
     GC.api("GET","/api/g-refs/" + encodeURIComponent(id)).then(r => { R.full[id] = r; renderSoon(); }).catch(e => { R.full[id] = { error: e.message || "Lecture impossible." }; renderSoon(); });
@@ -92,9 +93,9 @@
     } else {
       const fi = el("input"); fi.type = "file"; fi.accept = "video/*"; fi.hidden = true;
       const dz = el("div","pd-drop dq-drop"); dz.innerHTML = "<b>Choisir ou glisser la vidéo de référence</b><span>depuis la pellicule ou l’ordinateur · MP4, MOV</span>";
-      const up = file => { if (!file) return; if (!S.assets) return toast("Envoi de fichiers indisponible ici."); if (!writable()) return toast("Consultation seule.");
+      const up = file => { if (!file) return; if (!G.S.assets) return toast("Envoi de fichiers indisponible ici."); if (!writable()) return toast("Consultation seule.");
         dz.classList.add("busy"); dz.querySelector("b").textContent = "Envoi… 0 %";
-        S.assets.upload(file, f => { dz.querySelector("b").textContent = "Envoi… " + Math.floor(f * 100) + " %"; })
+        G.S.assets.upload(file, f => { dz.querySelector("b").textContent = "Envoi… " + Math.floor(f * 100) + " %"; })
           .then(r => send({ url: r.url, file: file.name }))
           .catch(e => { status.textContent = (e && e.message) || "Envoi interrompu, recommence."; })
           .then(() => { dz.classList.remove("busy"); dz.querySelector("b").textContent = "Choisir ou glisser la vidéo de référence"; }); };
@@ -161,5 +162,5 @@
   }
 
   // La rubrique vient d'être ajoutée : on redessine le menu (et la page si on est déjà sur #refs)
-  try { if (location.hash === "#refs" && typeof fromHash === "function") fromHash(); renderSoon(); } catch (e) {}
+  try { if (location.hash === "#refs") fromHash(); renderSoon(); } catch (e) {}
 })();
