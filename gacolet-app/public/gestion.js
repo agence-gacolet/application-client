@@ -2544,7 +2544,11 @@ function mediaEnd(){ if (MEDIA_NEXT){ MEDIA_KEEP = MEDIA_NEXT; MEDIA_NEXT = null
 // Conversation collée en bas tant qu'on y est : images, vidéos, clavier ou nouveaux messages qui arrivent ne la décalent plus (29/11/2026)
 function mediaStick(list, bottom){ list._stick = bottom !== false;
   const go = () => { if (list._stick && list.isConnected) list.scrollTop = list.scrollHeight; };
-  list.addEventListener("scroll", () => { list._stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80; }, { passive: true });
+  /* Seul un geste du doigt (ou de la molette) décolle le fil du bas : un défilement fait par la page elle-même (mise en page, animation d'ouverture, appli iPhone) le recale en bas (30/11/2026) */
+  list._touch = 0; const touched = () => { list._touch = Date.now(); };
+  ["touchstart","touchmove","wheel","keydown"].forEach(ev => list.addEventListener(ev, touched, { passive: true }));
+  list.addEventListener("scroll", () => { const near = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    if (near) list._stick = true; else if (Date.now() - list._touch < 1500) list._stick = false; else if (list._stick) go(); }, { passive: true });
   if (window.ResizeObserver){ const ro = new ResizeObserver(go); ro.observe(list); [...list.children].forEach(c => ro.observe(c)); }
   list.querySelectorAll("img,video").forEach(x => x.addEventListener(x.tagName === "IMG" ? "load" : "loadedmetadata", go, { once: true }));
   go(); }
@@ -4432,13 +4436,15 @@ function render(){
   // Position du fil et du curseur relevées AVANT d'effacer la page (sinon le fil retombe en bas à chaque rafraîchissement)
   { const ol = document.getElementById("chat-list"), oi = document.getElementById("chat-input");
     CHAT_PREV = ol ? { ch: ol.dataset.ch, top: ol.scrollTop, bottom: ol.scrollHeight - ol.scrollTop - ol.clientHeight < 80, inp: oi && document.activeElement === oi ? { a: oi.selectionStart, b: oi.selectionEnd } : null } : null; }
+  /* Bandes qui défilent de côté (filtres de l'agenda, onglets…) : position gardée d'un affichage à l'autre (30/11/2026) */
+  const hx = {}; root.querySelectorAll(".ag-side,.chips,.tabs,.segm").forEach((x, i) => { if (x.scrollLeft > 0) hx[x.className + "|" + i] = x.scrollLeft; });
   root.textContent = "";
   { const chat = S.view === "messagerie" && !S.failed && !!S.ready; if (chat && !document.body.classList.contains("chat-full")) window.scrollTo(0, 0); /* sinon l’iPhone garde le décalage et la barre du bas remonte */
     document.body.classList.toggle("chat-full", chat); }
   document.body.classList.toggle("focus-full", S.view === "focus");
   if (S.failed){ root.appendChild(head("Gestionnaire", "")); root.appendChild(el("p","empty",S.failed)); return; }
   if (!S.ready){ root.appendChild(head(VIEWS.find(v => v[0] === S.view)[1], "")); root.appendChild(skeleton()); return; }
-  try { RENDER[S.view](root); cardLabels(root); } catch(x){ root.appendChild(el("p","err","Affichage impossible : "+(x && x.message))); console.error(x); }
+  try { RENDER[S.view](root); cardLabels(root); if (Object.keys(hx).length) root.querySelectorAll(".ag-side,.chips,.tabs,.segm").forEach((x, i) => { const k = x.className + "|" + i; if (hx[k]) x.scrollLeft = hx[k]; }); } catch(x){ root.appendChild(el("p","err","Affichage impossible : "+(x && x.message))); console.error(x); }
   if (S.preview){ const b = el("div","pv-bar"); b.append(el("span",null,"Aperçu : tu vois l’application comme "+S.me+". Lecture seule.")); b.appendChild(btn("Quitter l’aperçu","sm", () => { GC.setAs(""); location.hash = "#parametres"; location.reload(); })); root.insertBefore(b, root.firstChild); }
   else if (S.canWrite === false) root.insertBefore(el("p","status","Consultation seule."), root.firstChild);
   if (focusId){ const f = document.getElementById(focusId); if (f){ f.focus(); try { if (caret != null) f.setSelectionRange(caret, caret); } catch(e){} } }
