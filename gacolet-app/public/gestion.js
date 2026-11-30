@@ -2227,16 +2227,21 @@ function agDropTarget(node, k){
 // Grille des heures pour la semaine (7 jours) ou un jour : durée, étirer pour changer la fin, tirer sur un créneau vide pour créer
 function agTimeGrid(root, days, map, t0){
   const sx = el("div","tw wk2" + (days.length === 1 ? " wk-day" : "")); sx.style.borderTop = "0";
-  const cols = "52px repeat(" + days.length + ",minmax(" + (days.length === 1 ? 0 : 110) + "px,1fr))";
+  /* Téléphone (30/11/2026, façon Google Agenda) : les 7 jours tiennent dans l'écran, le doigt fait défiler, un appui sur un créneau crée l'événement */
+  const narrow = matchMedia("(max-width:640px)").matches;
+  const cols = narrow ? "30px repeat(" + days.length + ",minmax(0,1fr))" : "52px repeat(" + days.length + ",minmax(" + (days.length === 1 ? 0 : 110) + "px,1fr))";
+  if (narrow) sx.classList.add("wk-narrow");
   const head = el("div","wk-row wk-head"), ad = el("div","wk-row wk-ad"), body = el("div","wk-body"), grid = el("div","wk-row wk-grid"); [head, ad, grid].forEach(r => { r.style.gridTemplateColumns = cols; });
   head.appendChild(el("div","wk-gut")); ad.appendChild(el("div","wk-gut wk-adl","Journée"));
   const gut = el("div","wk-gut wk-hours"); for (let h = WK_H0; h < WK_H1; h++) gut.appendChild(el("div","wk-h", h + " h")); grid.appendChild(gut);
   days.forEach(k => { const d = parseISO(k);
-    const h = el("div","whead" + (k === t0 ? " today" : "")); h.append(el("b",null,String(d.getDate())), el("span",null,DAYS[(d.getDay()+6)%7])); h.style.cursor = "pointer"; h.onclick = () => { S.ui.agSel = k; S.ui.agView = "day"; remember(); render(); }; head.appendChild(h);
+    const h = el("div","whead" + (k === t0 ? " today" : "")); h.append(el("b",null,String(d.getDate())), el("span",null,narrow && days.length > 1 ? DAYS[(d.getDay()+6)%7].slice(0,3) : DAYS[(d.getDay()+6)%7])); h.style.cursor = "pointer"; h.onclick = () => { S.ui.agSel = k; S.ui.agView = "day"; remember(); render(); }; head.appendChild(h);
     const a = el("div","wk-adc"); a.onclick = e => { if (e.target === a) newOnDay(k); }; agDropTarget(a, k); ad.appendChild(a);
     const col = el("div","wk-col" + (k === t0 ? " today" : "")); col.style.height = ((WK_H1 - WK_H0) * WK_PX) + "px";
     const its = map[k] || [], timed = its.filter(it => !it.multi && tmin(it.time) != null);
-    its.filter(it => !timed.includes(it)).forEach(it => a.appendChild(evNode(it, true)));
+    { const allDay = its.filter(it => !timed.includes(it)), cap = narrow && days.length > 1 ? 2 : Infinity;
+      allDay.slice(0, cap).forEach(it => a.appendChild(evNode(it, true)));
+      if (allDay.length > cap){ const more = el("button","wk-more","+" + (allDay.length - cap)); more.type = "button"; more.title = "Voir toute la journée"; more.onclick = e => { e.stopPropagation(); S.ui.agSel = k; S.ui.agView = "day"; remember(); render(); }; a.appendChild(more); } }
     // Événements qui se chevauchent : côte à côte, comme Google Agenda
     const evs = timed.map(it => { const st = tmin(it.time); return { it, s: st, e: st + Math.max(30, it.k === "events" ? evDur(it.ref) : 60) }; }).sort((x, y) => x.s - y.s || y.e - x.e);
     let cl = [], lanes = [], clEnd = -1; const flush = () => { cl.forEach(x => { x.n = lanes.length; }); cl = []; lanes = []; clEnd = -1; };
@@ -2254,7 +2259,10 @@ function agTimeGrid(root, days, map, t0){
       col.appendChild(node); });
     if (k === t0){ const now = new Date(), nm = now.getHours() * 60 + now.getMinutes() - WK_H0 * 60; if (nm >= 0 && nm <= (WK_H1 - WK_H0) * 60){ const ln = el("div","wk-now"); ln.style.top = (nm / 60 * WK_PX) + "px"; col.appendChild(ln); } }
     // Tirer sur un créneau vide : nouvel événement de cette durée (un simple clic : une heure)
-    col.onpointerdown = e => { if (e.target !== col || e.button !== 0 || !writable()) return; e.preventDefault(); col.setPointerCapture(e.pointerId);
+    col.addEventListener("pointerdown", e => { col._pt = e.pointerType; }, true);
+    // Au doigt : pas de tracé (le doigt fait défiler la grille) ; un simple appui crée un événement d'une heure sur la demi-heure touchée
+    col.onclick = e => { if (col._pt !== "touch" || e.target !== col || !writable()) return; const m = Math.floor(wkMin(col, e.clientY, 0) / 30) * 30; newOnDay(k, tstr(m), tstr(Math.min(m + 60, 23 * 60 + 45))); };
+    col.onpointerdown = e => { if (e.pointerType === "touch" || e.target !== col || e.button !== 0 || !writable()) return; e.preventDefault(); col.setPointerCapture(e.pointerId);
       const a0 = Math.floor((wkMin(col, e.clientY, 0) - 0) / 15) * 15; let b0 = a0; const g = el("div","wk-ghost wk-new"); col.appendChild(g);
       const show = () => { const lo = Math.min(a0, b0), hi = Math.max(a0, b0) + (b0 === a0 ? 60 : 15); g.style.top = ((lo - WK_H0 * 60) / 60 * WK_PX) + "px"; g.style.height = ((hi - lo) / 60 * WK_PX - 3) + "px"; g.textContent = fmtTime(tstr(lo)) + " – " + fmtTime(tstr(hi)); };
       show(); col.onpointermove = ev => { b0 = wkMin(col, ev.clientY, 0); show(); };

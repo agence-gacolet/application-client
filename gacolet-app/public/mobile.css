@@ -173,3 +173,21 @@
   .modal{padding-top:10px}
   .modal::before{content:"";display:block;width:36px;height:5px;margin:0 auto 14px;border-radius:3px;background:#48484A}
 }
+
+/* Semaine de l'agenda sur téléphone, façon Google Agenda (30/11/2026) : 7 jours dans l'écran, défilement au doigt, journée limitée à 2 lignes (+N) */
+@media (max-width:640px){
+  .wk2.wk-narrow{overflow-x:visible}
+  .wk-narrow .wk-col{touch-action:pan-x pan-y;background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 51px,var(--line) 51px,var(--line) 52px)}
+  .wk-narrow .wk-head .whead{padding:8px 0 6px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+  .wk-narrow .wk-head .whead b{font-size:15px;line-height:1.2}
+  .wk-narrow .wk-head .whead span{font-size:10px;color:var(--muted);text-transform:none}
+  .wk-narrow .wk-adl{font-size:0;padding:0}
+  .wk-narrow .wk-adc{padding:2px 1px;gap:2px}
+  .wk-narrow .wk-adc > *{font-size:9.5px;line-height:1.2;padding:2px 3px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .wk-narrow .wk-more{background:none;border:0;color:var(--muted);font-size:10px;padding:1px 3px;text-align:left;cursor:pointer}
+  .wk-narrow .wk-hours .wk-h{font-size:9px;padding-right:3px}
+  .wk-narrow .wk-ev{padding:2px 3px;font-size:9.5px;line-height:1.15}
+  .wk-narrow .wk-ev *{font-size:inherit;overflow-wrap:anywhere}
+  .wk-narrow .wk-ev .tm{font-size:8.5px;opacity:.85}
+  .wk-narrow .wk-body{max-height:calc(100dvh - 300px)}
+}
