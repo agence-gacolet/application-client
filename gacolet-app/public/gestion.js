@@ -153,6 +153,14 @@ function openModal(build){ const m = $("#modal"); m.textContent = ""; m.classNam
   /* Téléphone : on ne saute plus sur une liste déroulante ou une date à l'ouverture ; seul un champ texte en tête reçoit le clavier (01/12/2026) */
   if (f && matchMedia("(pointer:coarse)").matches){ if (f.matches("input[type=text],input:not([type]),textarea") && !f.value) f.focus(); return; }
   if (f) f.focus(); }
+/* Téléphone : balayer une fenêtre vers le bas la ferme, comme sur iPhone (01/12/2026). Seulement quand son contenu est tout en haut, pour ne pas gêner le défilement. */
+(function(){ const m = document.getElementById("modal"); if (!m) return; let y0 = null, dy = 0, from = 0;
+  m.addEventListener("touchstart", e => { if (!$("#overlay").classList.contains("open") || m.scrollTop > 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { y0 = null; return; } y0 = e.touches[0].clientY; from = Date.now(); dy = 0; }, { passive: true });
+  m.addEventListener("touchmove", e => { if (y0 == null) return; dy = e.touches[0].clientY - y0; if (dy < 0 || m.scrollTop > 0){ dy = 0; m.style.transform = ""; return; } m.style.transition = "none"; m.style.transform = "translateY(" + dy + "px)"; }, { passive: true });
+  m.addEventListener("touchend", () => { if (y0 == null) return; y0 = null; m.style.transition = "transform .2s ease-out";
+    const fast = dy > 60 && Date.now() - from < 250;
+    if (dy > 120 || fast){ m.style.transform = "translateY(100%)"; setTimeout(() => { m.style.transform = ""; m.style.transition = ""; const c = m.querySelector(".actions .btn:not(.lemon):not(.danger)"); if (c && /Annuler|Fermer/.test(c.textContent)) c.click(); else closeModal(); }, 180); }
+    else { m.style.transform = ""; setTimeout(() => { m.style.transition = ""; }, 220); } }, { passive: true }); })();
 function closeModal(){ $("#overlay").classList.remove("open"); if (MODAL_L){ const id = MODAL_L; MODAL_L = 0; layerClose(id); } }
 /* Fenêtre : se ferme seulement si le clic commence ET finit sur le fond (une sélection de texte lâchée hors de la fenêtre ne la ferme plus).
    Entrée = bouton principal de la fenêtre (Enregistrer, Créer…) ; Maj + Entrée = retour à la ligne dans un texte long. */
