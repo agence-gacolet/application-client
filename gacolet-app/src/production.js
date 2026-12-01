@@ -213,16 +213,28 @@ module.exports = function production({ app, auth, wrap, db, current, put, pubPla
   const fsP = require("fs"), pathP = require("path");
   async function purgeFiles() {
     if (!upDir || !process.env.METRICOOL_USER_TOKEN) return;
+    // Bug du 01/12/2026 : une publication retouchée dans Metricool (date, type, envoi en validation) change de numéro.
+    // L'ancienne règle « numéro introuvable depuis 3 jours = supprimée » effaçait alors le fichier encore utilisé, et rien ne partait.
+    // Désormais on regarde toutes les publications de la marque (30 jours avant, 180 jours après) : tant qu'une publication
+    // non publiée pointe vers notre fichier, il reste sur le serveur, quel que soit son numéro.
+    const byBlog = new Map(), iso = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+    const postsOf = async blog => { if (byBlog.has(blog)) return byBlog.get(blog);
+      const a = new Date(Date.now() - 30 * 86400000), b = new Date(Date.now() + 180 * 86400000);
+      const j = await mc("GET", "/v2/scheduler/posts", { blogId: blog, start: iso(a) + "T00:00:00", end: iso(b) + "T23:59:59", timezone: "Europe/Paris" });
+      const arr = Array.isArray(j) ? j : (j && j.data) || []; byBlog.set(blog, arr); return arr; };
     for (const q of (await docsOf("_purge")).filter(q => !q.done)) {
-      const f = pathP.join(upDir, pathP.basename(q.file || "")), age = Date.now() - Date.parse(q.at || 0);
-      let post = null;
-      try { const j = await mc("GET", "/v2/scheduler/posts", { blogId: q.blog, start: q.date + "T00:00:00", end: q.date + "T23:59:59", timezone: "Europe/Paris", extendedRange: true });
-        post = ((j && j.data) || []).find(x => String(x.id) === q.post) || null; } catch (e) { continue; }
+      const fn = pathP.basename(q.file || ""), f = pathP.join(upDir, fn), age = Date.now() - Date.parse(q.at || 0);
+      let all; try { all = await postsOf(q.blog); } catch (e) { continue; }
+      const post = all.find(x => String(x.id) === q.post) || null;
+      const users = all.filter(x => (x.media || []).some(u => String(u).endsWith("/f/" + fn)));
+      const live = users.filter(x => !((x.providers || []).length && x.providers.every(p => p.status === "PUBLISHED")));
+      if (live.length) continue;   // encore attendu par Metricool : on garde
       const copied = post && (post.media || []).length && post.media.every(u => /^https:\/\/static\.metricool\.com\//.test(u));
-      const gone = !post && age > 3 * 86400000;   // publication supprimée dans Metricool : le fichier ne sert plus
-      if (!copied && !gone) continue;
+      const published = users.length > 0;                           // toutes les publications qui s'en servaient sont parties
+      const gone = !post && !users.length && age > 30 * 86400000;   // plus aucune publication ne s'en sert depuis 30 jours
+      if (!copied && !published && !gone) continue;
       try { fsP.unlinkSync(f); } catch (e) {}
-      await put("_purge", q.id, Object.assign({}, q, { id: undefined, done: true, doneAt: new Date().toISOString(), why: copied ? "copie Metricool" : "publication introuvable" }));
+      await put("_purge", q.id, Object.assign({}, q, { id: undefined, done: true, doneAt: new Date().toISOString(), why: copied ? "copie Metricool" : published ? "publiée" : "publication introuvable" }));
     }
   }
   // Fichiers déposés mais jamais programmés : supprimés du serveur 30 jours après le dépôt (seulement ceux du Dépôt, repérés par leur demande de description)
