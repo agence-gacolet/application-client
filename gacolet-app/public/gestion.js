@@ -3511,7 +3511,7 @@ function focusFill(){
 
 /* ---------- Idées : celles des clients (déposées depuis leur espace) et les nôtres, notées en interne, rangées par client ---------- */
 const ideaInternal = i => !!i.internal;
-const ideaFrom = i => ideaInternal(i) ? "Envoyé par " + (i.by || "l’équipe") : "Envoyé par le client";
+const ideaFrom = i => ideaInternal(i) ? (i.by || "L’équipe") : "Client";
 function editIdee(i){ if (!writable()) return;
   openForm({ key:"idi", title: i.id ? "Modifier l’idée" : "Nouvelle idée interne", intro: i.id ? "" : "Visible par l’équipe seulement, jamais par le client.",
     values: Object.assign({ client: esC() || S.ui.idClient || "" }, i),

@@ -1518,7 +1518,8 @@ html.tg-lock,html.tg-lock body{overflow:hidden}
 .tg-kind{font-size:var(--fs-s);font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--lemon)}
 .tg-kind.k-muet{color:#7FB2FF}.tg-kind.k-photo{color:#E8A9F0}
 .tg-slide h2{margin:0;font:italic 400 clamp(40px,9vw,68px)/.95 var(--display);letter-spacing:.01em;overflow-wrap:anywhere}
-.tg-line{margin:0;font-size:var(--fs-xl);color:var(--ink-2)}
+.tg-line{margin:0;font-size:var(--fs-xl);color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
+textarea.tg-grow{resize:none;overflow:hidden;min-height:3.2em;line-height:1.4}
 .tg-links{display:flex;flex-direction:column;gap:6px}.tg-links a,.tg-links span{color:var(--ink);font-size:var(--fs-l);overflow-wrap:anywhere}
 .tg-media{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
 .tg-media img,.tg-media video{width:100%;max-height:300px;object-fit:cover;border-radius:10px;background:#000}

@@ -287,7 +287,7 @@ function shHtml(s){
 .info b{display:block;font-size:7.5pt;letter-spacing:1.2px;text-transform:uppercase;color:#6B6B66;font-weight:600}
 .bd{padding:2mm 16mm}h2{font:400 19pt/1 "Bebas Neue";margin:6mm 0 2mm;padding-bottom:1.5mm;border-bottom:2px solid #C6FF33;letter-spacing:.4px}
 .it{display:flex;gap:4mm;padding:2mm 0;border-bottom:1px solid #E6E6E1}.no{font:400 20pt/1 "Bebas Neue";min-width:10mm}
-.ti{font-weight:650;font-size:11.5pt}.ln{color:#4A4A46;font-size:10pt}.lk{color:#6B6B66;font-size:8.5pt;word-break:break-all;margin-top:.5mm}
+.ti{font-weight:650;font-size:11.5pt}.ln{color:#4A4A46;font-size:10pt;white-space:pre-wrap}.lk{color:#6B6B66;font-size:8.5pt;word-break:break-all;margin-top:.5mm}
 .box{margin-top:6mm;background:#1D1D1B;color:#F4F4F2;border-radius:3mm;padding:4mm 6mm}.box b{color:#C6FF33;font:400 14pt/1 "Bebas Neue";display:block;margin-bottom:1.5mm}.box div{font-size:10pt;padding:.6mm 0}
 </style></head><body><div class="pg">
 <div class="hd"><div class="ag">AGENCE GACOLET</div><h1>${E(cl)}<br><span>Feuille de tournage</span></h1><div class="sub">${E(s.num || "")}</div></div>
