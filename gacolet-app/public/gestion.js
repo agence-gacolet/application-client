@@ -232,7 +232,10 @@ function openForm(o){
     if (!writable()) ok.disabled = true;
     act.append(cancel, ok); f.appendChild(act);
     if (IOS){ const bar = el("div","ios-bar"); const c2 = el("button","ios-b","Annuler"); c2.type = "button"; c2.onclick = cancel.onclick;
-      const o2 = el("button","ios-b ok", o.okLabel || (o.values && o.values.id ? "OK" : "Ajouter")); o2.type = "button"; o2.disabled = ok.disabled; o2.onclick = () => f.requestSubmit ? f.requestSubmit() : ok.click();
+      const o2 = el("button","ios-b ok", o.okLabel || (o.values && o.values.id ? "OK" : "Ajouter")); o2.type = "button"; o2.disabled = ok.disabled; o2.onclick = () => { const go = () => f.requestSubmit ? f.requestSubmit() : ok.click(); const a = document.activeElement;
+        /* le clavier se ferme d'abord, puis la fenêtre : plus de saut ni d'écran noir (01/12/2026) */
+        if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)){ a.blur(); setTimeout(go, 280); } else go(); };
+      c2.onclick = () => { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)){ a.blur(); setTimeout(cancel.onclick, 280); } else cancel.onclick(); };
       bar.append(c2, t, o2); m.insertBefore(bar, m.firstChild); cancel.style.display = ok.style.display = "none"; if (!act.querySelector(".btn:not([style*='none'])")) act.style.display = "none"; }
     f.onsubmit = async ev => {
       ev.preventDefault(); err.textContent = "";

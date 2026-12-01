@@ -289,3 +289,11 @@ html.native-tabs button:active,html.native-tabs .ac2-row:active,html.native-tabs
 
 /* Fenêtre ouverte : rien ne défile derrière (01/12/2026) */
 #overlay,.modal{overscroll-behavior:contain}
+
+/* Fiches iPhone calées en haut (01/12/2026) : le clavier ne fait plus sauter la fenêtre, il passe simplement par-dessus le bas */
+@media (max-width:640px){
+  .modal.ios-form{align-self:stretch;margin-top:8px;height:calc(100% - 8px);max-height:none!important;border-radius:14px 14px 0 0}
+  #overlay:has(.modal.ios-form){align-items:stretch}
+}
+/* Agenda : l'heure du haut (7 h) n'est plus coupée */
+@media (max-width:640px){ .wk2.wk-narrow .wk-grid{padding-top:10px} .wk2.wk-narrow .wk-gut.wk-hours{padding-top:0} }
