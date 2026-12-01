@@ -240,3 +240,16 @@ html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!importan
 .ac2-r-t{flex:1;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ac2-r-w{font-size:13px;color:var(--muted)}
 .ac2-r-w.late{color:#ff8a80}
+
+/* Fenêtres et formulaires sur téléphone (01/12/2026) : plus rien ne déborde à droite (dates et heures d'iOS imposaient leur largeur), boutons dans l'écran */
+@media (max-width:640px){
+  .modal{overflow-x:hidden}
+  .modal .form{grid-template-columns:minmax(0,1fr)!important}
+  .modal .form > *,.modal .fgroup,.modal label{min-width:0;max-width:100%}
+  .modal input,.modal select,.modal textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+  .modal input[type=date],.modal input[type=time],.modal input[type=datetime-local]{-webkit-appearance:none;appearance:none;display:block;text-align:left;min-height:44px}
+  .modal input[type=date]::-webkit-date-and-time-value,.modal input[type=time]::-webkit-date-and-time-value{text-align:left}
+  .modal .chips{flex-wrap:wrap}
+  .modal .actions{display:flex;gap:10px;max-width:100%}
+  .modal .actions > *{flex:1 1 0;min-width:0}
+}

@@ -418,8 +418,9 @@ function openEvent(e, occ){
 }
 function editEvent(e){
   openForm({ key:"ev", title: e.id ? "Modifier l’événement" : "Nouvel événement", values: Object.assign({type:"Tournage", status:"Prévu", who:[]}, e),
-    fields: [{k:"client",label:"Client",type:"select",options:[["","Choisir un client"]].concat(clientNames().map(n=>[n,n])),half:true,req:"Choisis un client."},{k:"type",label:"Type",type:"select",options:EV_TYPES,half:true},
-      {k:"title",label:"Intitulé",ph:"Ex. 3 réels chantier, soirée d’ouverture"},
+    /* Intitulé en premier : on écrit, le reste est déjà rempli (01/12/2026) */
+    fields: [{k:"title",label:"Intitulé",ph:"Ex. 3 réels chantier, soirée d’ouverture"},
+      {k:"client",label:"Client",type:"select",options:[["","Choisir un client"]].concat(clientNames().map(n=>[n,n])),half:true,req:"Choisis un client."},{k:"type",label:"Type",type:"select",options:EV_TYPES,half:true},
       {k:"date",label:"Date",type:"date",half:true,req:"Indique une date."},{k:"endDate",label:"Jusqu’au (sur plusieurs jours)",type:"date",half:true},
       {k:"time",label:"Heure de début (facultatif)",type:"time",half:true},{k:"end",label:"Heure de fin",type:"time",half:true},
       {k:"who",label:"Qui (invités : ils reçoivent une notification)",type:"who"},
