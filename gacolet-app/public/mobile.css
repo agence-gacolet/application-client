@@ -297,3 +297,7 @@ html.native-tabs button:active,html.native-tabs .ac2-row:active,html.native-tabs
 }
 /* Agenda : l'heure du haut (7 h) n'est plus coupée */
 @media (max-width:640px){ .wk2.wk-narrow .wk-grid{padding-top:10px} .wk2.wk-narrow .wk-gut.wk-hours{padding-top:0} }
+
+/* Connexion : logo de l'appli à la place du bloc citron « AGENCE GACOLET » (01/12/2026) */
+.login-mark{display:inline-flex;align-items:center;gap:12px;font:500 15px var(--text);color:var(--muted);letter-spacing:.3px}
+.login-mark img{width:52px;height:52px;border-radius:14px;display:block}

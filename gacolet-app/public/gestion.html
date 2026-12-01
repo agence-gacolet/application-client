@@ -34,7 +34,7 @@
 <link rel="preload" href="/fonts/bebas-neue.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/gestion.css?v=82">
 <link rel="stylesheet" href="/refs.css?v=1">
-<link rel="stylesheet" href="/mobile.css?v=26">
+<link rel="stylesheet" href="/mobile.css?v=27">
 </head>
 <body>
 <style>
@@ -61,7 +61,7 @@
 </style>
 <div class="no-land" aria-hidden="true"><svg viewBox="140 158 561 281"><path transform="matrix(1,0,0,-1,700.5803,436.46803)" d="M0 0-147.532-1.615-193.477 45.57-273.888 22.275-261.335 93.466-366.182 35.258-183.556 179.076Z"/><path transform="matrix(1,0,0,-1,232.1747,348.0155)" d="M0 0V0L-91.997-90.068 179.263 118.781 271.552 107.27 190.836 189.479 31.32 30.024"/></svg>Remettez le téléphone à la verticale</div>
 <div class="splash" id="splash" aria-hidden="true"><svg viewBox="140 158 561 281"><defs><linearGradient id="spg" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="spc"><path transform="matrix(1,0,0,-1,232.1747,348.0155)" d="M0 0V0L-91.997-90.068 179.263 118.781 271.552 107.27 190.836 189.479 31.32 30.024"/><path transform="matrix(1,0,0,-1,700.5803,436.46803)" d="M0 0-147.532-1.615-193.477 45.57-273.888 22.275-261.335 93.466-366.182 35.258-183.556 179.076Z"/></clipPath></defs><path class="sp-a" pathLength="1" transform="matrix(1,0,0,-1,232.1747,348.0155)" d="M0 0V0L-91.997-90.068 179.263 118.781 271.552 107.27 190.836 189.479 31.32 30.024"/><path class="sp-b" pathLength="1" transform="matrix(1,0,0,-1,700.5803,436.46803)" d="M0 0-147.532-1.615-193.477 45.57-273.888 22.275-261.335 93.466-366.182 35.258-183.556 179.076Z"/><g clip-path="url(#spc)"><rect class="sp-shine" x="140" y="158" width="200" height="281" fill="url(#spg)" transform-origin="0 0" style="transform-box:view-box"/></g></svg></div>
-<script>setTimeout(function(){var s=document.getElementById("splash");if(s)s.remove()},1450)</script>
+<script>/* Appli iPhone : l'ouverture est déjà faite par l'appli (logo qui s'efface), pas de deuxième animation (01/12/2026) */(function(){var s=document.getElementById("splash");if(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform()){if(s)s.remove();return}setTimeout(function(){if(s)s.remove()},1450)})()</script>
 <div class="shell" id="shell" hidden>
   <aside class="side">
     <a class="brand" href="#accueil" aria-label="Agence Gacolet, accueil"><svg viewBox="140 158 561 281" aria-hidden="true"><path transform="matrix(1,0,0,-1,700.5803,436.46803)" d="M0 0-147.532-1.615-193.477 45.57-273.888 22.275-261.335 93.466-366.182 35.258-183.556 179.076Z"/><path transform="matrix(1,0,0,-1,232.1747,348.0155)" d="M0 0V0L-91.997-90.068 179.263 118.781 271.552 107.27 190.836 189.479 31.32 30.024"/></svg></a>
@@ -90,7 +90,7 @@
 
 <section class="login" id="login" hidden>
   <form class="login-card" id="login-form">
-    <span class="logo lg"><span>AGENCE</span><span>GACOLET</span></span>
+    <span class="login-mark"><img src="/icon-v4-512.png" alt=""><span>Agence Gacolet</span></span>
     <h1>Connexion</h1>
     <p>Espace interne de l’agence. Ton compte est créé par Gabriel ou Matis dans Paramètres.</p>
     <label for="user">Identifiant</label>
