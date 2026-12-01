@@ -251,6 +251,19 @@ module.exports = function production({ app, auth, wrap, db, current, put, pubPla
   setTimeout(() => purgeFiles().catch(() => {}), 20000).unref();
 
   // Clé Claude (propositions de description)
+  // Remise en place d'un fichier du Dépôt effacé par erreur, sous son nom d'origine (Metricool pointe encore dessus) : envoi depuis le Mac
+  app.put("/api/g-prod/restore/:fn", macAuth, (req, res) => {
+    const fn = pathP.basename(String(req.params.fn || ""));
+    if (!upDir || !/^[a-f0-9]{32}\.[a-z0-9]{1,7}$/.test(fn)) return res.status(400).json({ error: "Nom refusé." });
+    const dest = pathP.join(upDir, fn); if (fsP.existsSync(dest)) return res.status(409).json({ error: "Déjà présent." });
+    const tmp = dest + ".part", w = fsP.createWriteStream(tmp);
+    req.pipe(w); w.on("finish", async () => { fsP.renameSync(tmp, dest);
+      // Suivi de purge rouvert : le fichier sera effacé normalement une fois la publication partie
+      try { for (const q of (await db.all("SELECT id, data FROM docs WHERE col = '_purge' AND deleted = 0", [])).map(r => Object.assign({ id: r.id }, JSON.parse(r.data || "{}"))).filter(q => q.file === fn))
+        await put("_purge", q.id, Object.assign({}, q, { id: undefined, done: false, why: undefined, restoredAt: new Date().toISOString() })); } catch (e) {}
+      res.json({ ok: true, size: fsP.statSync(dest).size }); });
+    w.on("error", e => res.status(500).json({ error: e.message }));
+  });
   // Bouton « Supprimer » du Dépôt : efface du serveur un fichier déposé et pas encore envoyé à Metricool
   app.post("/api/g-prod/delete", auth, wrap(async (req, res) => {
     const fn = pathP.basename(String((req.body || {}).url || "").replace(/^\/f\//, ""));
