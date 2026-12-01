@@ -194,3 +194,14 @@
 
 /* Appli iPhone : la barre d'onglets est native (flottante, façon WhatsApp) ; celle de la page garde sa place mais ne se voit plus (01/12/2026) */
 html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!important}
+
+/* Appli iPhone : pages plus aérées (01/12/2026). L'onglet du haut et la barre du bas disent déjà où l'on est :
+   titres plus petits, phrases d'explication retirées, plus d'espace entre les blocs */
+@media (max-width:640px){
+  html.native-tabs .head{padding:8px 0 4px}
+  html.native-tabs .head h1{font-size:30px;line-height:1}
+  html.native-tabs .head .sub,html.native-tabs .modal > p.muted{display:none}
+  html.native-tabs .in{padding-bottom:110px}
+  html.native-tabs .card,html.native-tabs .tw{margin-bottom:14px}
+  html.native-tabs .modal .form{gap:14px}
+}

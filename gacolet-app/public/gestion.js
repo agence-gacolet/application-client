@@ -149,7 +149,10 @@ window.addEventListener("popstate", e => {
 });
 /* ---------- Fenêtres et formulaires ---------- */
 let MODAL_L = 0;
-function openModal(build){ const m = $("#modal"); m.textContent = ""; m.className = "modal"; build(m); $("#overlay").classList.add("open"); if (!MODAL_L) MODAL_L = layerOpen(() => { MODAL_L = 0; $("#overlay").classList.remove("open"); }); const f = m.querySelector("input:not([type=checkbox]),select,textarea,button"); if (f) f.focus(); }
+function openModal(build){ const m = $("#modal"); m.textContent = ""; m.className = "modal"; build(m); $("#overlay").classList.add("open"); if (!MODAL_L) MODAL_L = layerOpen(() => { MODAL_L = 0; $("#overlay").classList.remove("open"); }); const f = m.querySelector("input:not([type=checkbox]),select,textarea,button");
+  /* Téléphone : on ne saute plus sur une liste déroulante ou une date à l'ouverture ; seul un champ texte en tête reçoit le clavier (01/12/2026) */
+  if (f && matchMedia("(pointer:coarse)").matches){ if (f.matches("input[type=text],input:not([type]),textarea") && !f.value) f.focus(); return; }
+  if (f) f.focus(); }
 function closeModal(){ $("#overlay").classList.remove("open"); if (MODAL_L){ const id = MODAL_L; MODAL_L = 0; layerClose(id); } }
 /* Fenêtre : se ferme seulement si le clic commence ET finit sur le fond (une sélection de texte lâchée hors de la fenêtre ne la ferme plus).
    Entrée = bouton principal de la fenêtre (Enregistrer, Créer…) ; Maj + Entrée = retour à la ligne dans un texte long. */
@@ -456,8 +459,10 @@ function goTask(id){
 function editTask(t){
   openForm({ key:"ta", title: t.id ? "Modifier la tâche" : "Nouvelle tâche", intro: t.id ? "" : "Intitulé « Verbe + livrable », une seule personne par tâche.",
     values: Object.assign({who: S.ui.tWho && S.ui.tWho !== "Tous" ? S.ui.tWho : (S.me || "À attribuer")}, t, {pole: poleOf(t)}),
-    fields: [{k:"who",label:"Qui",type:"select",options:OWNERS,half:true},{k:"pole",label:"Catégorie",type:"select",options:POLES,half:true},
-      {k:"client",label:"Client",list:clientNames(),half:true},{k:"title",label:"À faire",req:"Écris ce qu’il faut faire.",ph:"Ex. Monter les 3 réels KR",half:true},
+    /* « À faire » en premier : on écrit la tâche tout de suite, le reste est déjà rempli (01/12/2026) */
+    fields: [{k:"title",label:"À faire",req:"Écris ce qu’il faut faire.",ph:"Ex. Monter les 3 réels KR"},
+      {k:"who",label:"Qui",type:"select",options:OWNERS,half:true},{k:"client",label:"Client",list:clientNames(),half:true},
+      {k:"pole",label:"Catégorie",type:"select",options:POLES,half:true},
       {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (calendrier éditorial du client)",type:"date",half:true},
       {k:"note",label:"Note",type:"textarea"},{k:"done",label:"Fait",type:"check"}].concat(OWNERS.length > 1 ? [{k:"notify",label:"Prévenir la personne par message privé",type:"check"}] : []),
     onCancel: () => t.id ? openTask(t) : closeModal(),
