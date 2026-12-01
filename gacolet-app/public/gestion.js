@@ -3531,6 +3531,8 @@ function focusFill(){
 
 /* ---------- Idées : celles des clients (déposées depuis leur espace) et les nôtres, notées en interne, rangées par client ---------- */
 const ideaInternal = i => !!i.internal;
+// Idée « vue » : cochée par la personne, ou fiche créée par l'appli (reprise, rush, tâche, Dépôt) : jamais comptée comme nouvelle
+const ideaVue = (i, me) => (i.seen || []).includes(me) || !!i.reprise || i.kind === "Fiche";
 const ideaFrom = i => ideaInternal(i) ? (i.by || "L’équipe") : "Client";
 /* ---------- Une seule fiche par contenu (Matis, 01/12/2026) : l'idée est la fiche du contenu, de l'idée à la publication ----------
    Idée → À tourner → Rush disponible → Datée → En montage → En validation → Programmée → Publiée. Les passages se font tout seuls
@@ -3541,6 +3543,8 @@ const fiStatut = i => i.statut || (i.shoot && !i.koShoot ? "À tourner" : "Idée
 const FI_FORMATS = ["Réel","Réel sans paroles","Carrousel","Photo","Story","Autre"];
 // Originaux repris dans les fiches (événements Éditorial, « post-* », com de l'agence) et fiches fusionnées : gardés en base, masqués à l'écran
 const MASQUE = { events: d => !d.ficheId, posts: d => !d.ficheId, idees: d => !d.fusionneDans };
+// Vue « À tourner et idées » : les idées encore à faire ; les lignes reprises des calendriers (agenda, com de l'agence) et les dates passées restent dans « Toutes les fiches » et le calendrier
+const fiEnAttente = i => fiRank(fiStatut(i)) <= fiRank("À tourner") && !["agenda","com agence"].includes(i.reprise) && !(isISO(i.date) && i.date < today());
 const fiCls = st => "fi-st s" + fiRank(st);
 function editIdee(i){ if (!writable()) return;
   const st0 = fiStatut(i);
@@ -3622,7 +3626,7 @@ function vIdees(root){
   const src = ["equipe","client"].includes(S.ui.idSrc) ? S.ui.idSrc : "";
   const sel = el("select","pick"); [["","Tous les clients"]].concat(names.map(n => [n, n])).forEach(([v, l]) => { const o = el("option", null, l); o.value = v; if (v === f) o.selected = true; sel.appendChild(o); });
   sel.onchange = () => { S.ui.idClient = sel.value; remember(); render(); };
-  const unseen = all.filter(i => !(i.seen || []).includes(me));
+  const unseen = all.filter(i => !ideaVue(i, me));
   const markAll = unseen.length ? btn("Tout marquer comme vu","sm", () => unseen.forEach(i => patch("idees", i.id, { seen: [...new Set((i.seen || []).concat(me))] }))) : null;
   const dbl = S.isOwner ? fiDoublons() : [], rep0 = S.me === "Matis" && S.isOwner && !(S.d.meta || []).some(x => x.id === "reprise-fiches");
   root.appendChild(head("Idées", "Une fiche par contenu, de l’idée à la publication, rangée par client. Coche des idées pour en faire une feuille de tournage.", [addBtn("Ajouter une idée", () => editIdee({})), btn("Ajouter une vidéo","", () => editIdeeVideo({})), esC() ? null : sel, markAll,
@@ -3636,7 +3640,7 @@ function vIdees(root){
   const stf = S.ui.idSt === "toutes" ? "toutes" : "attente";
   const fl = el("div","filters"); fl.appendChild(segm([["attente","À tourner et idées"],["toutes","Toutes les fiches"]], stf, v => { S.ui.idSt = v; remember(); render(); }));
   fl.appendChild(segm([["","Toutes"],["equipe","Envoyées par l’équipe"],["client","Envoyées par le client"]], src, v => { S.ui.idSrc = v; remember(); render(); })); root.appendChild(fl);
-  const list = all.filter(i => (!f || i.client === f) && (!src || (src === "equipe") === ideaInternal(i)) && (stf === "toutes" || fiRank(fiStatut(i)) <= fiRank("À tourner")));
+  const list = all.filter(i => (!f || i.client === f) && (!src || (src === "equipe") === ideaInternal(i)) && (stf === "toutes" || fiEnAttente(i)));
   if (!list.length){ root.appendChild(el("p","empty", src === "equipe" ? "Aucune idée interne pour l’instant. Ajoute-en une avec le bouton en haut." : "Rien pour l’instant. Les envois des clients arrivent ici.")); return; }
   const byClient = {}; list.forEach(i => (byClient[i.client || "Sans client"] = byClient[i.client || "Sans client"] || []).push(i));
   Object.keys(byClient).sort((a, b) => a.localeCompare(b, "fr")).forEach(cn => {
@@ -3644,7 +3648,7 @@ function vIdees(root){
     const g = el("div","id-grid");
     byClient[cn].forEach(i => {
       const intl = ideaInternal(i);
-      const c = el("article","id-card" + (intl ? " intl" : "") + ((i.seen || []).includes(me) ? "" : " new"));
+      const c = el("article","id-card" + (intl ? " intl" : "") + (ideaVue(i, me) ? "" : " new"));
       const h = el("header","id-h"); h.append(avatarEl(intl ? (i.by || "") : i.client, 34, { src: "", color: colorOf(intl ? (i.by || "") : i.client), soft: true }));
       const t = el("div","id-ht"); t.append(el("b",null,ideaFrom(i)), el("small",null,(intl ? "" : (i.who ? i.who + ", " : "")) + waTime(i.at))); h.append(t, el("span","pill" + (intl ? " l1" : ""), intl ? (i.link ? "Vidéo" : i.kind === "Pas tourné" ? "Pas tourné" : "Interne") : (i.kind || "Idée")));
       { const cb = el("input","id-cb"); cb.type = "checkbox"; cb.checked = ID_SEL.has(i.id); cb.title = "Cocher pour la feuille de tournage"; cb.setAttribute("aria-label", cb.title); cb.disabled = !writable(); cb.onchange = () => { cb.checked ? ID_SEL.add(i.id) : ID_SEL.delete(i.id); render(); }; h.appendChild(cb); }
@@ -3658,7 +3662,7 @@ function vIdees(root){
       else if (i.text){ const tt = String(i.title || "").trim(), tx = tt && i.text.trim().startsWith(tt) ? i.text.trim().slice(tt.length).trim() : i.text; if (tx) c.appendChild(el("p","id-tx", tx)); }
       if ((i.files || []).length){ const m = el("div","id-media"); i.files.forEach(x => m.appendChild(attachEl(x))); c.appendChild(m); }
       const a = el("div","id-acts");
-      if (!(i.seen || []).includes(me)) a.appendChild(btn("Marquer comme vu","sm", () => patch("idees", i.id, { seen: [...new Set((i.seen || []).concat(me))] })));
+      if (!ideaVue(i, me)) a.appendChild(btn("Marquer comme vu","sm", () => patch("idees", i.id, { seen: [...new Set((i.seen || []).concat(me))] })));
       if (intl){ const e = btn("Modifier","sm", () => i.link ? editIdeeVideo(i) : editIdee(i)); e.disabled = !writable(); a.appendChild(e); }
       else { const e = btn("Fiche","sm", () => editIdee(i)); e.disabled = !writable(); a.appendChild(e); const g2 = (S.cgroups || []).find(x => x.name === i.client);
         if (g2) a.appendChild(btn("Répondre dans le groupe","sm lemon", () => { S.ui.msgMode = "main"; S.ui.msgCh = g2.ch; S.ui.waConv = true; remember(); go("messagerie"); })); }
@@ -4263,7 +4267,7 @@ function vEspaces(root){
   const da = esDa(c), wrap = el("div","es"); esVars(wrap, da); root.appendChild(wrap);
   wrap.appendChild(esHero(c, da, list));
   const tabs = ES_TABS.filter(t => t[2]()), cur = tabs.some(t => t[0] === S.ui.esTab) ? S.ui.esTab : "apercu";
-  const nNotes = esNotes(c.name, "note").length, nIdeas = (S.d.idees || []).filter(i => i.client === c.name && !(i.seen || []).includes(S.me || "Gabriel")).length;
+  const nNotes = esNotes(c.name, "note").length, nIdeas = (S.d.idees || []).filter(i => i.client === c.name && !ideaVue(i, S.me || "Gabriel")).length;
   const bar = el("nav","es-tabs"); bar.setAttribute("role","tablist");
   tabs.forEach(([k, l]) => { const b = el("button", null, l); b.type = "button"; b.setAttribute("role","tab"); b.setAttribute("aria-selected", String(k === cur));
     const n = k === "notes" ? nNotes : k === "idees" ? nIdeas : 0; if (n) b.appendChild(el("span","es-n", String(n)));
@@ -4598,7 +4602,7 @@ const MOBILE_MAIN = ["accueil","agenda","taches","messagerie"];
 const ico = k => { const s = document.createElementNS("http://www.w3.org/2000/svg","svg"); s.setAttribute("viewBox","0 0 24 24"); s.setAttribute("aria-hidden","true"); s.classList.add("ico"); s.innerHTML = ICONS[k] || ""; return s; };
 function renderTabs(){
   const me = S.me || "Gabriel";
-  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => t.who === me).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !(i.seen || []).includes(me)).length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
+  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => t.who === me).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !ideaVue(i, me)).length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
   try { const n = badge.messagerie || 0; if (navigator.setAppBadge) { n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } } catch(e){}
   const link = k => { const a = el("a"); a.href = "#"+k; a.appendChild(ico(k)); a.appendChild(el("span","lb", SHORT[k])); if (k === S.view) a.setAttribute("aria-current","page"); if (badge[k]) a.appendChild(el("span","n",String(badge[k]))); return a; };
   const n = $("#tabs"); n.textContent = "";
