@@ -181,10 +181,14 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal()
 /* fields: [{k,label,type:text|textarea|date|time|select|check|number|who|list, options, list, half, ph}] */
 function openForm(o){
   ITEM_FOR_TASK = null;
+  /* Téléphone : formulaire façon Calendrier d'iPhone (01/12/2026) : Annuler / Enregistrer en haut, intitulé en grand, réglages en lignes « libellé | valeur », options rares repliées */
+  const IOS = matchMedia("(pointer:coarse) and (max-width:640px)").matches;
   openModal(m => {
+    if (IOS) m.classList.add("ios-form");
     const t = el("h3", null, o.title); t.id = "mtitle"; m.appendChild(t);
-    if (o.intro) m.appendChild(el("p","muted", o.intro));
+    if (o.intro && !IOS) m.appendChild(el("p","muted", o.intro));
     const f = el("form","form"); f.noValidate = true;
+    let grp = null, more = null; const firstText = IOS && o.fields[0] && !o.fields[0].type && !o.fields[0].list ? o.fields[0].k : "";
     const v = Object.assign({}, o.values || {});
     const inputs = {};
     let row = null;
@@ -204,6 +208,12 @@ function openForm(o){
       else if (fd.type === "files"){ lab = el("div","form-who"); const s = el("div",null,fd.label); s.style.cssText = "font-size:13px;font-weight:600;margin-bottom:5px"; lab.append(s, inp); }
       else if (fd.type === "who"){ lab = el("div","form-who"); const s = el("div",null,fd.label); s.style.cssText = "font-size:13px;font-weight:600;margin-bottom:5px"; lab.append(s, inp); }
       else { lab = el("label", null, fd.label); lab.htmlFor = id; lab.appendChild(inp); }
+      if (IOS){
+        if (fd.k === firstText){ inp.classList.add("ios-title"); inp.placeholder = fd.ph || fd.label; inp.setAttribute("aria-label", fd.label); f.appendChild(inp); return; }
+        if (lab.tagName === "LABEL" && lab.firstChild && lab.firstChild.nodeType === 3) lab.firstChild.textContent = lab.firstChild.textContent.replace(/\s*\([^)]*\)\s*$/, "");
+        if (fd.type === "textarea" || fd.type === "who" || fd.type === "files") lab.classList.add("ios-wide");
+        if (fd.more){ if (!more){ more = el("details","ios-more"); more.appendChild(el("summary",null,"Plus d’options")); more._g = el("div","ios-group"); more.appendChild(more._g); f.appendChild(more); } more._g.appendChild(lab); return; }
+        if (!grp || more){ grp = el("div","ios-group"); f.appendChild(grp); } grp.appendChild(lab); return; }
       if (fd.half){ if (!row){ row = el("div","row2"); f.appendChild(row); row.appendChild(lab); } else { row.appendChild(lab); row = null; } }
       else { row = null; f.appendChild(lab); }
     });
@@ -219,6 +229,9 @@ function openForm(o){
     const ok = el("button","btn solid", o.okLabel || "Enregistrer"); ok.type = "submit";
     if (!writable()) ok.disabled = true;
     act.append(cancel, ok); f.appendChild(act);
+    if (IOS){ const bar = el("div","ios-bar"); const c2 = el("button","ios-b","Annuler"); c2.type = "button"; c2.onclick = cancel.onclick;
+      const o2 = el("button","ios-b ok", o.okLabel || (o.values && o.values.id ? "OK" : "Ajouter")); o2.type = "button"; o2.disabled = ok.disabled; o2.onclick = () => f.requestSubmit ? f.requestSubmit() : ok.click();
+      bar.append(c2, t, o2); m.insertBefore(bar, m.firstChild); cancel.style.display = ok.style.display = "none"; if (!act.querySelector(".btn:not([style*='none'])")) act.style.display = "none"; }
     f.onsubmit = async ev => {
       ev.preventDefault(); err.textContent = "";
       const out = {};
@@ -429,14 +442,14 @@ function editEvent(e){
     /* Intitulé en premier : on écrit, le reste est déjà rempli (01/12/2026) */
     fields: [{k:"title",label:"Intitulé",ph:"Ex. 3 réels chantier, soirée d’ouverture"},
       {k:"client",label:"Client",type:"select",options:[["","Choisir un client"]].concat(clientNames().map(n=>[n,n])),half:true,req:"Choisis un client."},{k:"type",label:"Type",type:"select",options:EV_TYPES,half:true},
-      {k:"date",label:"Date",type:"date",half:true,req:"Indique une date."},{k:"endDate",label:"Jusqu’au (sur plusieurs jours)",type:"date",half:true},
+      {k:"date",label:"Date",type:"date",half:true,req:"Indique une date."},{k:"endDate",label:"Jusqu’au (sur plusieurs jours)",type:"date",half:true,more:true},
       {k:"time",label:"Heure de début (facultatif)",type:"time",half:true},{k:"end",label:"Heure de fin",type:"time",half:true},
       {k:"who",label:"Qui (invités : ils reçoivent une notification)",type:"who"},
-      {k:"status",label:"Statut",type:"select",options:EV_STATUS,half:true},{k:"place",label:"Lieu",half:true,ph:"Adresse ou ville"},
-      {k:"repeat",label:"Répétition",type:"select",options:Object.entries(REPEAT_L),half:true},{k:"until",label:"Répéter jusqu’au (facultatif)",type:"date",half:true},
-      {k:"reminder",label:"Rappel",type:"select",options:[["","Aucun"],["10","10 min avant"],["30","30 min avant"],["60","1 h avant"],["1440","La veille"]],half:true},
-      {k:"note",label:"Note",type:"textarea"},
-      {k:"files",label:"Fichiers (feuille de tournage, devis, photos…)",type:"files"}],
+      {k:"place",label:"Lieu",half:true,ph:"Adresse ou ville"},{k:"note",label:"Note",type:"textarea"},
+      {k:"status",label:"Statut",type:"select",options:EV_STATUS,half:true,more:true},
+      {k:"repeat",label:"Répétition",type:"select",options:Object.entries(REPEAT_L),half:true,more:true},{k:"until",label:"Répéter jusqu’au (facultatif)",type:"date",half:true,more:true},
+      {k:"reminder",label:"Rappel",type:"select",options:[["","Aucun"],["10","10 min avant"],["30","30 min avant"],["60","1 h avant"],["1440","La veille"]],half:true,more:true},
+      {k:"files",label:"Fichiers (feuille de tournage, devis, photos…)",type:"files",more:true}],
     onCancel: () => e.id ? openEvent(e) : closeModal(),
     onDelete: e.id ? () => remove("events", e.id) : null,
     onSave: out => save("events", e.id || null, Object.assign(e.id ? strip(e) : {}, out)).then(id => { tgFromEvent(e.id || id, out); return id; }) });
@@ -471,8 +484,8 @@ function editTask(t){
     /* « À faire » en premier : on écrit la tâche tout de suite, le reste est déjà rempli (01/12/2026) */
     fields: [{k:"title",label:"À faire",req:"Écris ce qu’il faut faire.",ph:"Ex. Monter les 3 réels KR"},
       {k:"who",label:"Qui",type:"select",options:OWNERS,half:true},{k:"client",label:"Client",list:clientNames(),half:true},
-      {k:"pole",label:"Catégorie",type:"select",options:POLES,half:true},
-      {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (calendrier éditorial du client)",type:"date",half:true},
+      {k:"pole",label:"Catégorie",type:"select",options:POLES,half:true,more:true},
+      {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (calendrier éditorial du client)",type:"date",half:true,more:true},
       {k:"note",label:"Note",type:"textarea"},{k:"done",label:"Fait",type:"check"}].concat(OWNERS.length > 1 ? [{k:"notify",label:"Prévenir la personne par message privé",type:"check"}] : []),
     onCancel: () => t.id ? openTask(t) : closeModal(),
     onDelete: t.id ? () => remove("tasks", t.id) : null,
@@ -936,7 +949,7 @@ function vAccueil(root){ if (ACCUEIL_V1) return vAccueilV1(root);
   const tasks = openTasks().filter(x => x.who === me && isISO(x.date) && x.date <= t0).sort((a, b) => a.date.localeCompare(b.date));
   const evTitle = e => (e.type === "Tournage" ? "Tournage " : e.type === "Rendez-vous" ? "Rendez-vous " : "") + (e.client || "") + (e.title && e.type !== "Tournage" ? (e.client ? " · " : "") + e.title : "") || e.title || e.type || "Événement";
   const W = el("section","ac2");
-  const top = el("div","ac2-top"); const brand = el("div","ac2-brand"); brand.append(el("span","ac2-mark"), el("span",null,"Agence Gacolet")); top.appendChild(brand);
+  const top = el("div","ac2-top"); const brand = el("div","ac2-brand"); const mk = document.createElement("img"); mk.className = "ac2-mark"; mk.src = "/icon-v4-512.png"; mk.alt = ""; brand.append(mk, el("span",null,"Agence Gacolet")); top.appendChild(brand);
   const av = avatarEl(me, 34); av.classList.add("av-click"); av.onclick = () => profileCard(me); top.appendChild(av); W.appendChild(top);
   const date = el("h1","ac2-date"); date.append(el("span",null, DAYS_L[now.getDay()].replace(/^./, c => c.toUpperCase()) + " " + now.getDate()), el("span","ac2-mon", MON_L[now.getMonth()])); W.appendChild(date);
   const hello = now.getHours() < 5 ? "Bonne nuit" : now.getHours() < 18 ? "Bonjour" : "Bonsoir";

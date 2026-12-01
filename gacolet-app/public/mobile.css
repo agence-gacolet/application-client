@@ -219,8 +219,8 @@ html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!importan
 .ac2{max-width:520px;margin:0 auto;padding:8px 6px 120px}
 .ac2-top{display:flex;justify-content:space-between;align-items:center;padding-top:6px}
 .ac2-brand{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);letter-spacing:.3px}
-.ac2-mark{width:26px;height:26px;border-radius:8px;background:var(--lemon);display:inline-block;-webkit-mask:none}
-.ac2-date{font:400 clamp(64px,19vw,84px)/.86 var(--display);font-style:italic;margin:26px 0 0;letter-spacing:.3px;display:flex;flex-direction:column}
+.ac2-mark{width:30px;height:30px;border-radius:8px;display:block;object-fit:cover}
+.ac2-date{font:400 clamp(60px,17vw,80px)/1 var(--display);font-style:italic;margin:26px 0 0;letter-spacing:.3px;display:flex;flex-direction:column;gap:4px}
 .ac2-mon{color:var(--lemon)}
 .ac2-say{color:var(--muted);font-size:15px;margin:12px 0 0}
 .ac2-card{margin-top:22px;background:var(--lemon);color:var(--on-lemon);border-radius:22px;padding:18px 18px 16px}
@@ -253,3 +253,36 @@ html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!importan
   .modal .actions{display:flex;gap:10px;max-width:100%}
   .modal .actions > *{flex:1 1 0;min-width:0}
 }
+
+/* Formulaires façon Calendrier d'iPhone (01/12/2026, classe .ios-form posée par openForm sur écran tactile) */
+@media (max-width:640px){
+  .modal.ios-form{padding-top:0}
+  .ios-form .ios-bar{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;margin:0 -16px 6px;padding:14px 16px 10px;background:var(--card)}
+  .ios-form .ios-bar h3{margin:0;text-align:center;font:600 17px var(--text);font-style:normal;letter-spacing:0;text-transform:none}
+  .ios-form .ios-b{background:none;border:0;color:var(--muted);font:500 16px var(--text);padding:6px 2px;cursor:pointer}
+  .ios-form .ios-b.ok{color:var(--lemon);font-weight:600}
+  .ios-form .ios-b:disabled{opacity:.4}
+  .ios-form .form{gap:16px}
+  .ios-form .ios-title{border:0!important;background:transparent!important;font:500 24px/1.2 var(--text);padding:6px 2px!important;min-height:auto;box-shadow:none!important}
+  .ios-form .ios-group{background:rgba(255,255,255,.05);border-radius:14px;overflow:hidden}
+  .ios-form .ios-group > label,.ios-form .ios-group > .form-who{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:6px 14px;min-height:48px;border-bottom:1px solid rgba(255,255,255,.07);font:400 16px var(--text);color:var(--ink)}
+  .ios-form .ios-group > :last-child{border-bottom:0}
+  .ios-form .ios-group > label > input,.ios-form .ios-group > label > select{flex:1 1 auto;width:auto!important;min-width:0;border:0!important;background:transparent!important;box-shadow:none!important;text-align:right;text-align-last:right;color:var(--muted);font:400 16px var(--text);padding:8px 0!important;min-height:36px}
+  .ios-form .ios-group > label > input[type=date],.ios-form .ios-group > label > input[type=time]{text-align:right}
+  .ios-form .ios-group > label > input[type=date]::-webkit-date-and-time-value,.ios-form .ios-group > label > input[type=time]::-webkit-date-and-time-value{text-align:right}
+  .ios-form .ios-group > .ios-wide{flex-direction:column;align-items:stretch;padding:12px 14px}
+  .ios-form .ios-group > .ios-wide > textarea{border:0!important;background:transparent!important;padding:6px 0!important;color:var(--ink)}
+  .ios-form .ios-group > label.inline{justify-content:flex-start}
+  .ios-form .ios-more summary{list-style:none;color:var(--muted);font:500 15px var(--text);padding:4px 2px 10px;cursor:pointer}
+  .ios-form .ios-more summary::-webkit-details-marker{display:none}
+  .ios-form .ios-more summary::after{content:" ›"}
+  .ios-form .ios-more[open] summary::after{content:" ⌄"}
+}
+
+/* Appli iPhone : plus rien qui trahit un site (01/12/2026) — pas de flash gris au toucher, pas de loupe ni de menu « Copier » sur les boutons,
+   pas d'attente de double toucher, pas de zoom sur les champs, pas de rebond de texte */
+html.native-tabs{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+html.native-tabs body{touch-action:manipulation}
+html.native-tabs button,html.native-tabs a,html.native-tabs .chip,html.native-tabs nav,html.native-tabs .seg,html.native-tabs .wa-row,html.native-tabs .ac2-row,html.native-tabs .ac2-card,html.native-tabs img{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html.native-tabs input,html.native-tabs select,html.native-tabs textarea{font-size:16px}
+html.native-tabs button:active,html.native-tabs .ac2-row:active,html.native-tabs a:active{opacity:.6;transition:opacity .05s}
