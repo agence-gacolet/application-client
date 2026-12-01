@@ -836,35 +836,10 @@ module.exports = function (app, { db, wrap, root }) {
     await putBig("_msources", "cfg", c); res.json({ ok: true, out: e.off || !e.client || !GS.sa() ? null : await GS.run(false) });
   }));
 
-  // Tâche avec une date de publication (postDate) : le post apparaît tout seul dans le calendrier éditorial du client
-  // (agenda, type Éditorial, filtre Client). Un post par tâche (id « post-<id de la tâche> ») ; date retirée ou tâche supprimée = post annulé.
-  const isoDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
-  const postTitle = t => { const x = String(t || "").trim().replace(/^(monter|faire|pr[ée]parer|cr[ée]er|r[ée]aliser|tourner|[ée]crire|r[ée]diger|exporter|finir|terminer|finaliser)\s+(le |la |les |l[’']|un |une |des |du )?/i, "");
-    return "Publication : " + ((x.charAt(0).toUpperCase() + x.slice(1)) || "à préciser"); };
-  async function syncPost(taskId, t, by) {
-    const evId = "post-" + taskId;
-    if (!okId(evId)) return;
-    const ev = await current("events", evId), now = stamp();
-    if (t && isoDay(t.postDate) && String(t.client || "").trim()) {
-      const keep = ev || {};
-      await put("events", evId, Object.assign({}, keep, {
-        client: String(t.client).trim(), type: "Éditorial", title: postTitle(t.title), date: t.postDate,
-        time: keep.time || "", who: t.who && t.who !== "À attribuer" ? [t.who] : (keep.who || []),
-        status: keep.status && keep.status !== "Annulé" ? keep.status : "Prévu", place: keep.place || "",
-        note: keep.note || ("Date de publication fixée dans la tâche" + (t.date ? " (à rendre le " + t.date.split("-").reverse().join("/") + ")" : "") + "."),
-        files: keep.files || [], fromTask: taskId,
-        createdAt: keep.createdAt || now, createdBy: keep.createdBy || by || "", updatedAt: now, updatedBy: by || "" }));
-    } else if (ev && ev.status !== "Annulé") {
-      await put("events", evId, Object.assign({}, ev, { status: "Annulé", updatedAt: now, updatedBy: by || "" }));
-    }
-  }
-  // Et dans l'autre sens : le post déplacé dans l'agenda remet sa date dans la tâche.
-  async function syncTaskDate(ev, by) {
-    if (!ev || !ev.fromTask || !isoDay(ev.date) || ev.status === "Annulé") return;
-    const t = await current("tasks", ev.fromTask);
-    if (t && t.postDate !== ev.date) await put("tasks", ev.fromTask, Object.assign({}, t, { postDate: ev.date, updatedAt: stamp(), updatedBy: by || "" }));
-  }
-  const afterTask = (col, id, d, u) => (col === "tasks" ? syncPost(id, d, u && u.name) : col === "events" ? syncTaskDate(d, u && u.name) : Promise.resolve()).catch(e => console.error("syncPost", e));
+  // Une seule fiche par contenu (Matis, 01/12/2026) : la date « À poster le » d'une tâche va sur la fiche du contenu (collection idees),
+  // plus aucun événement « post-<tâche> » n'est créé dans l'agenda. Les passages d'état (rush, tâche, fiche) sont dans src/fiches.js.
+  const FICHES = require("./fiches")({ app, auth, wrap, db, current, put, stamp, bump: () => bump() });
+  const afterTask = (col, id, d, u, before) => FICHES.apres(col, id, before || null, d, u && u.name);
 
   // Créer ou remplacer
   app.put("/api/g/:col/:id", auth, wrap(async (req, res) => {
@@ -874,7 +849,7 @@ module.exports = function (app, { db, wrap, root }) {
     const before = await current(col, id);
     const no = allowed(req.user, col, before, data, null); if (no) return refuse(res, no);
     await put(col, id, data);
-    await afterTask(col, id, data, req.user);
+    await afterTask(col, id, data, req.user, before);
     res.json({ ok: true, id });
     if (col === "messages" && !before) pushMsg(data).catch(() => {});
   }));
@@ -1033,7 +1008,7 @@ module.exports = function (app, { db, wrap, root }) {
     const next = Object.assign({}, cur, patch);
     const no = allowed(req.user, col, cur, next, Object.keys(patch)); if (no) return refuse(res, no);
     await put(col, id, next);
-    await afterTask(col, id, next, req.user);
+    await afterTask(col, id, next, req.user, cur);
     res.json({ ok: true });
   }));
   app.delete("/api/g/:col/:id", auth, wrap(async (req, res) => {
@@ -1044,7 +1019,7 @@ module.exports = function (app, { db, wrap, root }) {
     // Corbeille : le contenu est gardé 30 jours pour pouvoir le restaurer (sauf les messages, effacés pour de bon)
     if (col === "messages") await db.run("UPDATE docs SET deleted = 1, data = '{}', updated_at = ? WHERE col = ? AND id = ?", [stamp(), col, id]);
     else await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = ? AND id = ?", [stamp(), col, id]);
-    if (cur) await afterTask(col, id, null, req.user);
+    if (cur) await afterTask(col, id, null, req.user, cur);
     res.json({ ok: true }); bump();
   }));
 
@@ -1498,13 +1473,15 @@ module.exports = function (app, { db, wrap, root }) {
     const kind = ["Idée", "Photos", "Vidéos", "Inspiration"].includes(b.kind) ? b.kind : "Idée";
     if (!text && !files.length) return res.status(400).json({ error: "Écrivez une idée ou ajoutez une photo ou une vidéo." });
     const id = newId();
-    await put("idees", id, { cid: req.cl.id, client: req.cl.name, who: req.cname, kind, text, files, at: new Date().toISOString(), seen: [] });
+    await put("idees", id, { cid: req.cl.id, client: req.cl.name, who: req.cname, kind, text, files, at: new Date().toISOString(), seen: [], statut: "Idée" });
     res.json({ ok: true, id });
   }));
   app.delete("/api/c/idee/:id", cauth, wrap(async (req, res) => {
     const id = String(req.params.id); if (!okId(id)) return res.status(400).json({ error: "Demande invalide." });
     const cur = await current("idees", id);
     if (!cur || Number(cur.cid) !== req.cl.id || cur.who !== req.cname) return res.status(403).json({ error: "Vous ne pouvez retirer que vos propres envois." });
+    // Idée déjà reprise par l'agence (tournage, montage, publication) : elle reste, c'est la fiche du contenu
+    if (cur.statut && cur.statut !== "Idée") return res.status(409).json({ error: "Cette idée est déjà en préparation par l’agence : demandez-lui de la retirer." });
     await db.run("UPDATE docs SET deleted = 1, data = '{}', updated_at = ? WHERE col = ? AND id = ?", [stamp(), "idees", id]);
     res.json({ ok: true });
   }));
@@ -1588,7 +1565,7 @@ module.exports = function (app, { db, wrap, root }) {
   // Dépôt de productions (descriptions Claude + programmation Metricool)
   const persistKey = (name, val) => { const ENV = path.join(root, ".env"); let txt = ""; try { txt = fs.readFileSync(ENV, "utf8"); } catch (e) {}
     txt = txt.split("\n").filter(l => l && !l.startsWith(name + "=")).join("\n") + "\n" + name + "='" + val + "'\n"; fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); process.env[name] = val; };
-  require("./production")({ app, auth, wrap, db, current, put, pubPlan: PUB_PLAN, persistKey, upDir: DIR, macAuth: (req, res, next) => descKeyOk(req) ? (req.user = { name: "Mac des descriptions", role: "owner" }, next()) : deployAuth(req, res, next) });
+  require("./production")({ app, auth, wrap, db, current, put, fiches: FICHES, pubPlan: PUB_PLAN, persistKey, upDir: DIR, macAuth: (req, res, next) => descKeyOk(req) ? (req.user = { name: "Mac des descriptions", role: "owner" }, next()) : deployAuth(req, res, next) });
   require("./metaads")({ app, auth, ownerOnly, wrap, db, put, current, persistKey });
   require("./refs")({ app, auth, wrap, db, current, put, upDir: DIR, macAuth: (req, res, next) => descKeyOk(req) ? (req.user = { name: "Mac de montage", role: "owner" }, next()) : deployAuth(req, res, next) });
   app.post("/api/g-pubkind", auth, wrap(async (req, res) => { const b = req.body || {}, id = String(b.id || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 40); if (!id) return res.status(400).json({ error: "Publication inconnue." });

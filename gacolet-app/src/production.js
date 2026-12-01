@@ -3,7 +3,7 @@
 // Clé Claude : ANTHROPIC_API_KEY (Paramètres > Liaisons). Clé Metricool : METRICOOL_USER_TOKEN (déjà en place).
 const Anthropic = require("@anthropic-ai/sdk");
 
-module.exports = function production({ app, auth, wrap, db, current, put, pubPlan, persistKey, macAuth, upDir }) {
+module.exports = function production({ app, auth, wrap, db, current, put, fiches, pubPlan, persistKey, macAuth, upDir }) {
   const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const docsOf = async col => (await db.all("SELECT id, data FROM docs WHERE col = ? AND deleted = 0", [col])).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return null; } }).filter(Boolean);
   // Marques hors Publications (pas d'objectif mensuel) : l'agence et Gabriel
@@ -148,7 +148,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, pubPla
   }));
 
   // Dépôts en cours, gardés sur le serveur (et plus dans le navigateur) : les mêmes sur tous les appareils, rien ne disparaît en fermant une fenêtre
-  const DKEYS = ["client","name","kind","url","date","time","reco","text","props","transcript","wait","asked","err","pct","up","upAt","upDev","type","nets","fini","by","at"];
+  const DKEYS = ["client","name","kind","url","date","time","reco","text","props","transcript","wait","asked","err","pct","up","upAt","upDev","type","nets","fini","by","at","fiche"];
   const draftId = id => /^d[a-z0-9]{6,30}$/.test(String(id)) ? String(id) : "";
   app.get("/api/g-prod/drafts", auth, wrap(async (req, res) => {
     const list = await docsOf("_depot");
@@ -202,6 +202,9 @@ module.exports = function production({ app, auth, wrap, db, current, put, pubPla
         if (id && app.locals.warmThumbs) { try { app.locals.warmThumbs([{ media: [{ url, video }] }]); } catch (e) {} }
         if (mode === "review" && id) { await put("_prodrev", "mc" + id, { blog, client: name, at: new Date().toISOString() }); try { require("./metricool").forget(blog); } catch (e) {} }
         if (id) { await put("_purge", url.slice(3).replace(/\W/g, "_"), { file: url.slice(3), blog, post: String(id), date: it.date, at: new Date().toISOString() }); setTimeout(purgeFiles, 30000).unref(); }
+        // Fiche du contenu choisie dans le Dépôt : En validation (validation client) ou Programmée, date de publication fixée (Matis, 01/12/2026)
+        if (id && fiches) { try { const fid = await fiches.deposee(/^[\w.-]{1,120}$/.test(String(it.fiche || "")) ? String(it.fiche) : "", { mode, date: it.date, client: name, name: it.name, mcId: id, by: req.user && req.user.name });
+          if (fid) await put("_fsuivi", fid, { fiche: fid, blog, post: String(id), file: url.slice(3), date: it.date, at: new Date().toISOString() }); } catch (e) { console.error("fiche du Dépôt", e); } }
         const did = draftId(it.id); if (did) await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_depot' AND id = ?", [new Date().toISOString(), did]);
         out.push({ ok: true, id: it.id || "", date: it.date, time: it.time, mode }); }
       catch (e) { out.push({ ok: false, id: it.id || "", error: e.message }); }
@@ -246,6 +249,24 @@ module.exports = function production({ app, auth, wrap, db, current, put, pubPla
       await put("_descq", q.id, Object.assign({}, q, { id: undefined, purged: new Date().toISOString() }));
     }
   }
+  // Suivi des fiches envoyées par le Dépôt : validée par le client dans Metricool = Programmée, partie sur tous les réseaux = Publiée
+  async function suiviFiches() {
+    if (!fiches || !process.env.METRICOOL_USER_TOKEN) return;
+    const iso = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }), byBlog = new Map();
+    for (const q of (await docsOf("_fsuivi")).filter(q => !q.done)) {
+      if (!byBlog.has(q.blog)) { try { const a = new Date(Date.now() - 30 * 86400000), b = new Date(Date.now() + 180 * 86400000);
+        const j = await mc("GET", "/v2/scheduler/posts", { blogId: q.blog, start: iso(a) + "T00:00:00", end: iso(b) + "T23:59:59", timezone: "Europe/Paris" }); byBlog.set(q.blog, Array.isArray(j) ? j : (j && j.data) || []); } catch (e) { continue; } }
+      const all = byBlog.get(q.blog), fn = String(q.file || "");
+      // Le numéro change quand la publication est retouchée dans Metricool : on la retrouve aussi par son fichier
+      const post = all.find(x => String(x.id) === q.post) || all.find(x => fn && (x.media || []).some(u => String(u).endsWith("/f/" + fn)));
+      if (!post) { if (Date.now() - Date.parse(q.at || 0) > 60 * 86400000) await put("_fsuivi", q.id, Object.assign({}, q, { id: undefined, done: true, why: "introuvable" })); continue; }
+      if (String(post.id) !== q.post) await put("_fsuivi", q.id, Object.assign({}, q, { id: undefined, post: String(post.id) }));
+      const pubDate = String((post.publicationDate && post.publicationDate.dateTime) || q.date || "").slice(0, 10);
+      if ((post.providers || []).length && post.providers.every(p => p.status === "PUBLISHED")) { await fiches.metricool(q.fiche, "publiee", pubDate); await put("_fsuivi", q.id, Object.assign({}, q, { id: undefined, done: true, why: "publiée" })); }
+      else if (post.draft === false) await fiches.metricool(q.fiche, "programmee", pubDate);
+    }
+  }
+  setInterval(() => suiviFiches().catch(e => console.error("suivi des fiches", e.message)), 10 * 60000).unref();
   setInterval(() => purgeStale().catch(() => {}), 6 * 3600000).unref();
   setInterval(() => purgeFiles().catch(() => {}), 120000).unref();
   setTimeout(() => purgeFiles().catch(() => {}), 20000).unref();

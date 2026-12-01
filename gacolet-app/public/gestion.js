@@ -76,10 +76,11 @@ const S = {
   db: null, canWrite: null, isOwner: false, ready: false, failed: "",
   d: Object.fromEntries(COLLS.map(c => [c, []])),
   got: {},
-  ui: Object.assign({ agView:"month", agCursor:null, agSel:today(), agClient:"", agTypes:EV_TYPES.slice(), agWho:"", agLayers:["events","tasks","relances","cevents","keydates","posts"],
+  ui: Object.assign({ agView:"month", agCursor:null, agSel:today(), agClient:"", agTypes:EV_TYPES.slice(), agWho:"", agLayers:["events","tasks","relances","cevents","keydates","edito","posts"],
         tWho:"", tShowDone:false, coKind:"Tous", coQ:"", ccClient:"", ccTab:"client", edMonth:"", ruClient:"" }, store.get("gacolet-ui") || {})
 };
 S.ui.agCursor = null;
+if (!S.ui.agFi){ S.ui.agFi = 1; if (!(S.ui.agLayers || []).includes("edito")) S.ui.agLayers = (S.ui.agLayers || []).concat("edito"); }
 const remember = () => { const u = Object.assign({}, S.ui); delete u.agCursor; store.set("gacolet-ui", u); };
 
 function clientsAll(){
@@ -342,8 +343,9 @@ function prepBy(e){ return isISO(e.date) ? addDays(e.date, -7*leadOf(e.client)) 
 
 /* ---------- Agenda : tous les calques ---------- */
 // Couleur de chaque catégorie dans les pastilles « Afficher » de l'agenda
-const AG_CHIP = { "Tournage":"#C6FF33", "Éditorial":"#5AC8FA", "Maroudeur":"#C49BFF", "Rendez-vous":"#FF9F5A", tasks:"#F5D04C", relances:"#FF6B8B", cevents:"#4CD9A0", keydates:"#7AA7FF", posts:"#EEEAE2" };
-const LAYERS = [["events","Événements"],["tasks","Tâches"],["relances","Relances"],["cevents","Temps forts clients"],["keydates","Dates clés"],["posts","Com de l’agence"]];
+const AG_CHIP = { "Tournage":"#C6FF33", "Éditorial":"#5AC8FA", "Maroudeur":"#C49BFF", "Rendez-vous":"#FF9F5A", tasks:"#F5D04C", relances:"#FF6B8B", cevents:"#4CD9A0", keydates:"#7AA7FF", posts:"#EEEAE2", edito:"#5AC8FA", publi:"#2E8BFF" };
+// Calendrier éditorial = toutes les fiches de contenu datées (idées sans rush grisées, en pointillés) ; Calendrier de publication = fiches Datée et après
+const LAYERS = [["events","Événements"],["tasks","Tâches"],["relances","Relances"],["cevents","Temps forts clients"],["keydates","Dates clés"],["edito","Calendrier éditorial"],["publi","Calendrier de publication"],["posts","Com de l’agence"]];
 const AGENCE = "Agence Gacolet";
 /* Heures, durée, répétition et plusieurs jours des événements de l'agenda (comme Google Agenda) */
 const REPEAT_L = { none:"Ne se répète pas", daily:"Tous les jours", weekdays:"Du lundi au vendredi", weekly:"Chaque semaine", monthly:"Chaque mois" };
@@ -371,6 +373,9 @@ function agendaItems(){
   if (L.has("relances")) S.d.commercial.filter(coMine).forEach(c => { if (!isISO(c.nextDate)) return; out.push({k:"relances", date:c.nextDate, client:c.company, label:c.nextAction||"Relance", who:[coOwner(c)], ref:c, cls:"ev k-relance", meta:"Commercial, "+(c.stage||""), tag:c.kind}); });
   if (L.has("cevents")) S.d.cevents.forEach(e => { if (!isISO(e.date)) return; out.push({k:"cevents", date:e.date, client:e.client, label:e.subject, who:["Clara"], ref:e, cls:"ev k-cevent", meta:"Temps fort, préparer avant le "+fmtD(prepBy(e)), tag:e.piste ? "Piste" : (e.done ? "Fait" : "Temps fort")}); });
   if (L.has("keydates")) S.d.keydates.forEach(k => { if (!isISO(k.date)) return; out.push({k:"keydates", date:k.date, client:"", label:k.label, who:[], ref:k, cls:"ev k-keydate", meta:k.forWhom||"", tag:"Date clé"}); });
+  if (L.has("edito") || L.has("publi")) (S.d.idees || []).forEach(f => { if (!isISO(f.date)) return; const st = fiStatut(f), pub = fiRank(st) >= fiRank("Datée"); if (!L.has("edito") && !pub) return;
+    const sans = fiRank(st) < fiRank("Rush disponible");
+    out.push({k:"fiche", date:f.date, client:f.client || "", label:ideaLabel(f), who:[], ref:f, cls:"ev k-fiche" + (sans ? " sans" : "") + (pub ? " pub" : ""), meta:[st, f.format, f.dateFixe ? "date confirmée" : "date envisagée"].filter(Boolean).join(", "), tag:st}); });
   if (L.has("posts")){
     S.d.posts.forEach(p => { if (!isISO(p.date)) return; out.push({k:"posts", date:p.date, client:AGENCE, label:(p.type||"")+(p.client ? ", "+shortName(p.client) : ""), who:[postWho(p)], ref:p, cls:"ev k-post"+(postLate(p) ? " late" : ""), meta:["Com de l’agence", p.format, p.client, p.status].filter(Boolean).join(", "), tag:postLate(p) ? "Montage en retard" : p.status}); });
     S.d.edtodo.forEach(x => { if (x.done || !isISO(x.date)) return; const late = lateDays(x.date) > 0; out.push({k:"edtodo", date:x.date, client:AGENCE, label:x.title, who:x.who ? [x.who] : [], ref:x, cls:"ev k-task"+(late?" late":""), meta:"Com de l’agence, à faire"+(x.who ? ", "+x.who : ""), tag:late ? lateDays(x.date)+" j de retard" : "À faire"}); });
@@ -422,6 +427,7 @@ function openItem(i){
   if (i.k === "keydates") return openKeydate(i.ref);
   if (i.k === "posts") return openPost(i.ref);
   if (i.k === "edtodo") return editEdTodo(i.ref);
+  if (i.k === "fiche") return editIdee(i.ref);
 }
 
 /* ---------- Fiches et formulaires par type ---------- */
@@ -489,14 +495,14 @@ function editTask(t){
     fields: [{k:"title",label:"À faire",req:"Écris ce qu’il faut faire.",ph:"Ex. Monter les 3 réels KR"},
       {k:"who",label:"Qui",type:"select",options:OWNERS,half:true},{k:"client",label:"Client",list:clientNames(),half:true},
       {k:"pole",label:"Catégorie",type:"select",options:POLES,half:true,more:true},
-      {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (calendrier éditorial du client)",type:"date",half:true,more:true},
+      {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (date de la fiche du contenu)",type:"date",half:true,more:true},
       {k:"note",label:"Note",type:"textarea"},{k:"done",label:"Fait",type:"check"}].concat(OWNERS.length > 1 ? [{k:"notify",label:"Prévenir la personne par message privé",type:"check"}] : []),
     onCancel: () => t.id ? openTask(t) : closeModal(),
     onDelete: t.id ? () => remove("tasks", t.id) : null,
     onSave: out => { const notify = out.notify; delete out.notify; const b = Object.assign(t.id ? strip(t) : {}, out); delete b.notify; b.doneAt = out.done ? (t.doneAt || today()) : "";
-      if (isISO(b.postDate) && !String(b.client || "").trim()) { toast("Indique le client : la date de publication va dans son calendrier éditorial."); throw new Error("client"); }
+      if (isISO(b.postDate) && !String(b.client || "").trim()) { toast("Indique le client : la date de publication va sur la fiche du contenu, dans son calendrier."); throw new Error("client"); }
       if (isISO(b.postDate) && isISO(b.date) && b.postDate < b.date) toast("Attention : la publication tombe avant la date de rendu.");
-      return save("tasks", t.id || null, b).then(id => { if (notify) taskNotify(id || t.id, b, !t.id); if (isISO(b.postDate)) setTimeout(() => toast("Publication du " + fmtD(b.postDate) + " ajoutée au calendrier éditorial de " + b.client + "."), 60); }); } });
+      return save("tasks", t.id || null, b).then(id => { if (notify) taskNotify(id || t.id, b, !t.id); if (isISO(b.postDate)) setTimeout(() => toast("Fiche du contenu datée du " + fmtD(b.postDate) + " (calendrier de publication de " + b.client + ")."), 60); }); } });
 }
 
 /* Commercial */
@@ -1027,7 +1033,9 @@ function vAccueilV1(root){
   else if (me === "Matis"){
     tiles.push([S.d.events.filter(e => e.type === "Tournage" && e.status === "Prévu" && e.date >= t0 && e.date <= t7).length, "tournages", () => go("agenda")]);
   } else if (me === "Clara"){
-    tiles.push([S.d.posts.filter(p => postWho(p) === "Clara" && !POST_DONE.includes(p.status) && p.date >= t0 && p.date <= t14).length, "posts à préparer", () => { S.ui.agClient = AGENCE; go("agenda"); }]);
+    // Com de l'agence : anciens posts non repris + fiches du client Agence Gacolet pas encore en validation, dans les 14 jours
+    tiles.push([S.d.posts.filter(p => postWho(p) === "Clara" && !POST_DONE.includes(p.status) && p.date >= t0 && p.date <= t14).length
+      + (S.d.idees || []).filter(f => f.client === AGENCE && isISO(f.date) && f.date >= t0 && f.date <= t14 && fiRank(fiStatut(f)) < fiRank("En validation")).length, "posts à préparer", () => { S.ui.agClient = AGENCE; go("agenda"); }]);
     tiles.push([S.d.cevents.filter(e => !e.done && prepBy(e) && prepBy(e) <= t14 && e.date >= t0).length, "temps forts clients", () => { S.ui.ccTab = "soon"; go("clients"); }]);
   } else {
     tiles.push([S.d.commercial.filter(c => coMine(c) && isISO(c.nextDate) && c.nextDate <= t0).length, "relances", () => go("commercial")]);
@@ -1841,7 +1849,7 @@ const PD = { all: {}, fin: {}, sent: {}, redraw: null, t: 0, loaded: false,
   flist(c){ return PD.fin[c] || (PD.fin[c] = []); },
   changed(){ clearTimeout(PD.ct); PD.ct = setTimeout(() => { if ((S.view === "depot" || S.view === "reels" || S.view === "espaces") && !PD.typing()) render(); }, 500); },
   typing(){ const a = document.activeElement; return !!(a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.closest(".pd-body, .pd-page, .pd-modal")); },
-  ser(x){ const y = {}; ["client","name","kind","url","date","time","reco","text","props","transcript","wait","asked","err","pct","up","upAt","upDev","type","nets","fini"].forEach(k => { if (x[k] !== undefined) y[k] = x[k]; }); return y; },
+  ser(x){ const y = {}; ["client","name","kind","url","date","time","reco","text","props","transcript","wait","asked","err","pct","up","upAt","upDev","type","nets","fini","fiche"].forEach(k => { if (x[k] !== undefined) y[k] = x[k]; }); return y; },
   save(){ PD.changed(); clearTimeout(PD.st); PD.st = setTimeout(PD.flush, 400); },
   flush(){ if (!PD.loaded) return; const seen = new Set();
     [PD.all, PD.fin].forEach(B => Object.keys(B).forEach(c => B[c].forEach(x => { if (!x.id) x.id = PD.newId(); x.client = c; seen.add(x.id); const j = JSON.stringify(PD.ser(x)); if (PD.sent[x.id] === j) return; PD.sent[x.id] = j;
@@ -1917,6 +1925,10 @@ function prodDrop(clients, host, opts){ opts = opts || {};
         const lb = el("label","pd-net" + (off ? " off" : "")); const cb = el("input"); cb.type = "checkbox"; cb.checked = !off && it.nets.includes(n); cb.disabled = off;
         cb.onchange = () => { it.nets = cb.checked ? [...new Set(it.nets.concat(n))] : it.nets.filter(x => x !== n); PD.save(); }; lb.append(cb, document.createTextNode(" " + NL[n])); if (off) lb.title = !okN.includes(n) ? "Pas relié à la marque Metricool de ce client" : it.type === "story" ? "La story n’existe que sur Instagram et Facebook" : "YouTube : vidéo seulement"; nw.appendChild(lb); });
       meta.appendChild(nw);
+      // Fiche du contenu (une seule fiche par contenu) : elle passe En validation ou Programmée à l'envoi, avec la date choisie
+      { const fs = el("select","pd-fiche"), L = pdFiches(client, it); [["","Nouvelle fiche (pas d’idée prévue)"]].concat(L.map(f => [f.id, ideaLabel(f) + " · " + fiStatut(f) + (isISO(f.date) ? " · " + fmtD(f.date) : "")])).forEach(([v, l]) => { const o = el("option", null, l); o.value = v; fs.appendChild(o); });
+        if (it.fiche === undefined){ const g = pdDevine(it, L); it.fiche = g ? g.id : ""; } fs.value = it.fiche || ""; fs.title = "Fiche du contenu"; fs.setAttribute("aria-label","Fiche du contenu");
+        fs.onchange = () => { it.fiche = fs.value; const f = L.find(x => x.id === fs.value); if (f && isISO(f.date) && f.dateFixe && !it.date){ it.date = f.date; draw(); } PD.save(); }; meta.appendChild(fs); }
       const del = btn("Supprimer","sm rmb", async () => { del.disabled = true; try { if (await pdDelete(client, it)) draw(); else del.disabled = false; } catch(e){ toast(e.message); del.disabled = false; } });
       del.title = "Effacer ce fichier du dépôt et du serveur"; const bb = el("div","pd-bb"); bb.append(del); meta.appendChild(bb); top.appendChild(meta); const L = el("div","pd-l"), Rr = el("div","pd-r"); c.append(L, Rr); L.appendChild(top);
       const gb = btn(it.props ? "Autres propositions" : "Proposer des descriptions","sm lemon", async () => { if (!it.url){ toast("Attends la fin de l’envoi du fichier."); return; } gb.disabled = true; gb.textContent = "Claude regarde la vidéo…";
@@ -1986,7 +1998,7 @@ function prodDrop(clients, host, opts){ opts = opts || {};
         const nt = list.find(x => x.type !== "story" && !String(x.text || "").trim()); if (nt){ toast(nt.wait ? "Claude écrit encore la description de « " + nt.name + " » : attends qu’elle arrive." : "Il manque la description de « " + nt.name + " »."); return; } }
       const nn = list.find(x => !(x.nets || []).length); if (nn){ toast("Coche au moins un réseau pour « " + nn.name + " »."); return; }
       if (PD.sending) return; PD.sending = true; const lab = b.textContent; b.disabled = true; b.textContent = "Envoi à Metricool…";
-      try { const r = await GC.api("POST","/api/g-prod/schedule", { client, mode, items: list.filter(x => x.url).map(x => ({ id: x.id, url: x.url, kind: x.kind, text: x.text, date: x.date, time: x.time, type: x.type, networks: x.nets })) });
+      try { const r = await GC.api("POST","/api/g-prod/schedule", { client, mode, items: list.filter(x => x.url).map(x => ({ id: x.id, url: x.url, kind: x.kind, text: x.text, date: x.date, time: x.time, type: x.type, networks: x.nets, fiche: x.fiche || "", name: x.name })) });
         const ok = r.results.filter(x => x.ok).length, ko = r.results.filter(x => !x.ok), done = new Set(r.results.filter(x => x.ok && x.id).map(x => x.id));
         // Seuls les fichiers bien reçus par Metricool quittent le dépôt (le serveur les a déjà retirés) : un échec ne fait rien disparaître, un nouvel essai ne crée pas de doublon
         for (let k = items.length - 1; k >= 0; k--) if (done.has(items[k].id)){ delete PD.sent[items[k].id]; items.splice(k, 1); } PD.save();
@@ -2050,6 +2062,12 @@ function pubRecap(r, mk, ok){
 /* Publications : chaque client face à ce qui est prévu au mois (statiques et vidéos Paul Audio), lu en direct dans Metricool */
 let pubAt = {}; function loadPubs(mk, force){ if (!force && Date.now() - (pubAt[mk] || 0) < 3 * 60000) return; pubAt[mk] = Date.now();
   GC.api("GET", "/api/g-pubs?month=" + mk + (force ? "&fresh=1" : "")).then(r => { S.pubs = Object.assign({}, S.pubs, { [mk]: r }); renderSoon(); }).catch(() => {}); }
+/* Fiches proposées dans le Dépôt : celles du client pas encore programmées ni publiées, celles avec un rush d'abord */
+function pdFiches(client, it){ return (S.d.idees || []).filter(f => norm(f.client) === norm(client) && (fiRank(fiStatut(f)) < fiRank("Programmée") || f.id === it.fiche))
+  .sort((a, b) => (b.rushId ? 1 : 0) - (a.rushId ? 1 : 0) || fiRank(fiStatut(b)) - fiRank(fiStatut(a)) || String(a.date || "9").localeCompare(String(b.date || "9"))); }
+/* Fiche devinée d'après le nom du fichier (au moins deux mots en commun avec le titre), sinon aucune */
+function pdDevine(it, L){ const A = fiMots(String(it.name || "").replace(/\.[a-z0-9]+$/i, "").replace(/([a-zà-ÿ])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ")); let best = null, bn = 1;
+  L.filter(f => f.rushId).forEach(f => { let n = 0; fiMots(ideaLabel(f)).forEach(w => { if (A.has(w)) n++; }); if (n > bn){ bn = n; best = f; } }); return best; }
 /* Dépôt : on dépose les vidéos et visuels d'un client, Claude les transcrit (ou les regarde), propose dates et descriptions, puis tout part dans Metricool */
 /* ---------- Réels finis (Matis, 23/11/2026) : Matis y dépose ses réels montés, Clara les passe au Dépôt sans rien télécharger.
    Gratuit : les fichiers restent sur le serveur de l'appli, comme ceux du Dépôt, puis suivent la purge du Dépôt (supprimés dès que Metricool a sa copie).
@@ -2286,7 +2304,7 @@ function evNode(i, compact){
     b.ondragend = () => { AGDRAG = null; b.classList.remove("dragging"); document.body.classList.remove("ag-dragging"); document.querySelectorAll(".drop-on").forEach(x => x.classList.remove("drop-on")); }; }
   return b;
 }
-const AG_MOVE = ["events","tasks","cevents","posts"]; let AGDRAG = null, AGOFF = 0;
+const AG_MOVE = ["events","tasks","cevents","posts","fiche"]; let AGDRAG = null, AGOFF = 0;
 const WK_H0 = 7, WK_H1 = 22, WK_PX = 52;   // grille des heures : 7 h à 22 h, 52 px par heure
 const wkMin = (col, y, off) => { const r = col.getBoundingClientRect(); return Math.max(WK_H0 * 60, Math.min(WK_H1 * 60 - 15, WK_H0 * 60 + Math.round(((y - r.top - (off || 0)) / WK_PX * 60) / 15) * 15)); };
 function wkTimeAt(col, y, off){ return tstr(wkMin(col, y, off)); }
@@ -2297,7 +2315,7 @@ function agMove(it, k, time){
   if (time && (it.k === "events" || it.k === "posts") && time !== r.time){ body.time = time; if (it.k === "events" && r.end) body.end = tstr(Math.min(23 * 60 + 45, tmin(time) + evDur(r))); }
   if (!Object.keys(body).length) return;
   Object.assign(r, body); render(); const rec = it.k === "events" && r.repeat && r.repeat !== "none";
-  patch(it.k, r.id, body).then(() => toast((rec ? "Toute la série déplacée" : "Déplacé") + " au " + fmtDL(k) + (body.time ? " à " + body.time.replace(":", " h ") : "") + ".")).catch(() => render());
+  patch(it.k === "fiche" ? "idees" : it.k, r.id, body).then(() => toast((rec ? "Toute la série déplacée" : "Déplacé") + " au " + fmtDL(k) + (body.time ? " à " + body.time.replace(":", " h ") : "") + ".")).catch(() => render());
 }
 function agDropTimed(col, k){
   let ghost = null;
@@ -2379,7 +2397,9 @@ function edPdf(y, m){
 function edPdfDo(client, y, m){
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" })[c]);
   const mk = y + "-" + String(m + 1).padStart(2, "0");
-  const items = S.d.events.filter(e => e.type === "Éditorial" && e.client === client && (e.date || "").slice(0, 7) === mk && e.status !== "Annulé").sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+  const items = S.d.events.filter(e => e.type === "Éditorial" && e.client === client && (e.date || "").slice(0, 7) === mk && e.status !== "Annulé")
+    .concat((S.d.idees || []).filter(f => f.client === client && isISO(f.date) && f.date.slice(0, 7) === mk && fiRank(fiStatut(f)) >= fiRank("Datée")).map(f => ({ date: f.date, time: "", title: ideaLabel(f) })))
+    .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
   const first = new Date(y, m, 1), start = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
   let cells = ""; for (let i = 0; i < start; i++) cells += '<div class="c out"></div>';
   for (let d = 1; d <= days; d++){ const iso = mk + "-" + String(d).padStart(2, "0"), its = items.filter(e => e.date === iso);
@@ -2427,7 +2447,7 @@ function vAgenda(root){
     const from = v === "week" ? iso(monday) : v === "day" ? S.ui.agSel : iso(new Date(y, m, 1)), to = v === "week" ? iso(sunday) : v === "day" ? S.ui.agSel : iso(new Date(y, m + 1, 0));
     const keepL = S.ui.agLayers, keepT = S.ui.agTypes; S.ui.agLayers = allL.slice(); S.ui.agTypes = EV_TYPES.slice();
     const every = agendaItems().filter(i => i.date >= from && i.date <= to); S.ui.agLayers = keepL; S.ui.agTypes = keepT;
-    const nOf = key => every.filter(i => EV_TYPES.includes(key) ? i.k === "events" && i.ref && i.ref.type === key : i.k === key).length;
+    const nOf = key => every.filter(i => EV_TYPES.includes(key) ? i.k === "events" && i.ref && i.ref.type === key : key === "edito" ? i.k === "fiche" : key === "publi" ? i.k === "fiche" && / pub\b/.test(i.cls) : i.k === key).length;
     const isOn = key => EV_TYPES.includes(key) ? S.ui.agLayers.includes("events") && S.ui.agTypes.includes(key) : S.ui.agLayers.includes(key);
     const toggle = key => { if (EV_TYPES.includes(key)){ let ty = S.ui.agLayers.includes("events") ? S.ui.agTypes.slice() : []; ty = ty.includes(key) ? ty.filter(x => x !== key) : ty.concat(key);
         S.ui.agTypes = ty.length ? ty : EV_TYPES.slice(); S.ui.agLayers = ty.length ? [...new Set(S.ui.agLayers.concat("events"))] : S.ui.agLayers.filter(x => x !== "events"); }
@@ -3512,14 +3532,31 @@ function focusFill(){
 /* ---------- Idées : celles des clients (déposées depuis leur espace) et les nôtres, notées en interne, rangées par client ---------- */
 const ideaInternal = i => !!i.internal;
 const ideaFrom = i => ideaInternal(i) ? (i.by || "L’équipe") : "Client";
+/* ---------- Une seule fiche par contenu (Matis, 01/12/2026) : l'idée est la fiche du contenu, de l'idée à la publication ----------
+   Idée → À tourner → Rush disponible → Datée → En montage → En validation → Programmée → Publiée. Les passages se font tout seuls
+   (feuille de tournage, tâche de montage, « À poster le », Dépôt, Metricool) ; le statut reste modifiable à la main. */
+const FI_ST = ["Idée","À tourner","Rush disponible","Datée","En montage","En validation","Programmée","Publiée"];
+const fiRank = st => Math.max(0, FI_ST.indexOf(st || "Idée"));
+const fiStatut = i => i.statut || (i.shoot && !i.koShoot ? "À tourner" : "Idée");
+const FI_FORMATS = ["Réel","Réel sans paroles","Carrousel","Photo","Story","Autre"];
+// Originaux repris dans les fiches (événements Éditorial, « post-* », com de l'agence) et fiches fusionnées : gardés en base, masqués à l'écran
+const MASQUE = { events: d => !d.ficheId, posts: d => !d.ficheId, idees: d => !d.fusionneDans };
+const fiCls = st => "fi-st s" + fiRank(st);
 function editIdee(i){ if (!writable()) return;
-  openForm({ key:"idi", title: i.id ? "Modifier l’idée" : "Nouvelle idée interne", intro: i.id ? "" : "Visible par l’équipe seulement, jamais par le client.",
-    values: Object.assign({ client: esC() || S.ui.idClient || "" }, i),
-    fields: [{k:"client",label:"Client",list:clientNames(),req:"Indique le client."},{k:"text",label:"L’idée",type:"textarea",rows:5,req:"Écris l’idée."}],
+  const st0 = fiStatut(i);
+  openForm({ key:"idi", title: i.id ? (i.text || i.title ? "Fiche du contenu" : "Modifier l’idée") : "Nouvelle idée interne", intro: i.id ? (i.rushId ? "Rush lié : " + (((S.d.rushes || []).find(r => r.id === i.rushId) || {}).content || "oui") + "." : "") : "Visible par l’équipe seulement, jamais par le client.",
+    values: Object.assign({ client: esC() || S.ui.idClient || "", statut: st0, format: "", date: "" }, i, { statut: st0 }),
+    fields: [{k:"client",label:"Client",list:clientNames(),req:"Indique le client."},{k:"title",label:"Titre (facultatif)",ph:"Ex. La carte cadeau"},{k:"text",label:"L’idée",type:"textarea",rows:5},
+      {k:"format",label:"Format",list:FI_FORMATS,half:true},{k:"date",label: fiRank(st0) >= fiRank("Datée") ? "Date de publication" : "Date envisagée (facultative)",type:"date",half:true},
+      {k:"statut",label:"Statut",type:"select",options:FI_ST,more:!i.id}],
     onDelete: i.id ? () => remove("idees", i.id) : null,
     onSave: out => { const me = S.me || "Gabriel";
-      const b = Object.assign(i.id ? strip(i) : { internal: true, by: me, kind: "Idée interne", at: new Date().toISOString(), seen: [me], files: [] }, { client: String(out.client || "").trim(), text: String(out.text || "").trim() });
-      return save("idees", i.id || null, b).then(() => toast(i.id ? "Idée modifiée." : "Idée ajoutée pour " + b.client + ".")); } });
+      const b = Object.assign(i.id ? strip(i) : { internal: true, by: me, kind: "Idée interne", at: new Date().toISOString(), seen: [me], files: [] },
+        { client: String(out.client || "").trim(), title: String(out.title || "").trim(), text: String(out.text || "").trim(), format: String(out.format || "").trim(), date: isISO(out.date) ? out.date : "", statut: FI_ST.includes(out.statut) ? out.statut : "Idée" });
+      // Date fixe à partir de « Datée » ; avant, c'est une date envisagée
+      if (!b.title && !b.text && !i.link && !(i.files || []).length){ toast("Écris l’idée."); throw new Error("vide"); }
+      b.dateFixe = !!b.date && fiRank(b.statut) >= fiRank("Datée"); if (b.statut === "Datée" && !b.date){ toast("Une fiche Datée a besoin de sa date de publication."); throw new Error("date"); }
+      return save("idees", i.id || null, b).then(() => toast(i.id ? "Fiche enregistrée." : "Idée ajoutée pour " + b.client + ".")); } });
 }
 /* Vidéo d'exemple d'un client (une tendance, un format) : un lien, affiché seulement en lecteur vidéo (Matis, 26/11/2026) */
 function editIdeeVideo(i){ if (!writable()) return;
@@ -3532,6 +3569,51 @@ function editIdeeVideo(i){ if (!writable()) return;
       const b = Object.assign(i.id ? strip(i) : { internal: true, by: me, kind: "Vidéo", at: new Date().toISOString(), seen: [me], files: [] }, { client: String(out.client || "").trim(), link, title: String(out.title || "").trim(), text: "" });
       return save("idees", i.id || null, b).then(() => toast(i.id ? "Vidéo modifiée." : "Vidéo ajoutée pour " + b.client + ".")); } });
 }
+/* Doublons à vérifier : même client, contenu proche, dates à 7 jours au plus. Rien n'est fusionné tout seul : Matis choisit et clique « Fusionner » */
+const FI_VIDES = ["les","des","une","pour","avec","dans","sur","par","qui","que","reel","reels","edit","publication","publier","video","post","carousel","carrousel","story","stroy","photo","photos"];
+const fiMots = t => new Set(norm(t).replace(/[^a-z0-9]+/g, " ").split(" ").filter(w => w.length > 2 && !FI_VIDES.includes(w)));
+const fiFam = f => /r[ée]el|vid/i.test(f || "") ? "reel" : /carr?ou?sel/i.test(f || "") ? "car" : /stor|stroy/i.test(f || "") ? "story" : norm(f || "");
+// Contenu proche : au moins deux mots du titre en commun (un seul si un titre n'en a qu'un), et la moitié des mots du plus court
+function fiProche(a, b){ const A = fiMots(ideaLabel(a)), B = fiMots(ideaLabel(b)); if (!A.size || !B.size) return false;
+  let n = 0; A.forEach(w => { if (B.has(w)) n++; }); const m = Math.min(A.size, B.size); return n >= Math.min(2, m) && n / m >= 0.5; }
+function fiDoublons(){
+  const L = (S.d.idees || []).filter(i => isISO(i.date) && i.client), out = [];
+  for (let x = 0; x < L.length; x++) for (let y = x + 1; y < L.length; y++){ const a = L[x], b = L[y];
+    if (norm(a.client) !== norm(b.client) || Math.abs(parseISO(a.date) - parseISO(b.date)) > 7 * 864e5) continue;
+    if ((a.pasDoublon || []).includes(b.id) || (b.pasDoublon || []).includes(a.id)) continue;
+    if (a.rushId && b.rushId && a.rushId !== b.rushId) continue;
+    if (a.format && b.format && fiFam(a.format) !== fiFam(b.format)) continue;   // une story et un réel sont deux contenus
+    if (a.reprise && a.reprise === b.reprise && a.reprise !== "rush") continue;    // deux lignes du même calendrier d'origine : voulues comme telles
+    if (fiProche(a, b)) out.push([a, b]); }
+  return out.sort((p, q) => p[0].date.localeCompare(q[0].date)); }
+function fiDoublonsBox(){
+  openModal(m => { const t = el("h3", null, "Doublons à vérifier"); t.id = "mtitle"; m.appendChild(t);
+    m.appendChild(el("p","muted","Même client, contenu proche, dates à 7 jours au plus. Choisis la fiche à garder : l’autre y est fondue (rush, tâches, date, texte), elle n’est pas supprimée."));
+    const box = el("div","fi-dbl"); m.appendChild(box);
+    const draw = () => { box.textContent = ""; const L = fiDoublons(); if (!L.length){ box.appendChild(el("p","empty","Plus aucun doublon à vérifier.")); return; }
+      L.forEach(([a, b]) => { const row = el("div","fi-pair");
+        const side = (x, y) => { const c = el("div","fi-side"); c.append(clientTag(x.client), el("b", null, ideaLabel(x)), el("span", fiCls(fiStatut(x)), fiStatut(x)));
+          c.appendChild(el("p","note", [fmtD(x.date) + (x.dateFixe ? " (confirmée)" : " (envisagée)"), x.rushId ? "avec rush" : "sans rush", x.reprise ? "repris de : " + x.reprise : ""].filter(Boolean).join(", ")));
+          if (x.text && x.text !== x.title) c.appendChild(el("p","note fi-tx", x.text.slice(0, 160)));
+          const go = btn("Garder celle-ci et fusionner","sm lemon", async () => { go.disabled = true; try { await GC.api("POST","/api/g-fiches/fusion", { garder: x.id, fondre: y.id }); toast("Fiches fusionnées."); setTimeout(draw, 600); } catch(e){ toast(e.message); go.disabled = false; } });
+          c.appendChild(go); return c; };
+        const no = btn("Pas un doublon","sm", async () => { no.disabled = true; try { await patch("idees", a.id, { pasDoublon: [...new Set((a.pasDoublon || []).concat(b.id))] }); draw(); } catch(e){ no.disabled = false; } });
+        row.append(side(a, b), side(b, a), no); box.appendChild(row); }); };
+    draw(); const act = el("div","actions"); act.appendChild(btn("Fermer","", closeModal)); m.appendChild(act); }); }
+/* Reprise des données en fiches (une fois, par Matis, après la sauvegarde) : aperçu puis lancement */
+async function fiReprise(){
+  let r; try { r = await GC.api("GET","/api/g-fiches/reprise"); } catch(e){ return toast(e.message); }
+  const z = r.resume;
+  openModal(m => { const t = el("h3", null, "Reprise des fiches"); t.id = "mtitle"; m.appendChild(t);
+    m.appendChild(el("p","muted","Rien n’est supprimé ni fusionné. Une copie complète de la base est faite juste avant. Les originaux repris (événements Éditorial, publications « post- », com de l’agence) restent en base, masqués."));
+    const ul = el("ul","fi-rep"); [[z.fichesCreees, "fiches créées"], [z.ideesMisesAJour, "idées existantes mises à jour"], [z.rushsRelies, "rushs reliés à leur fiche"], [z.tachesReliees, "tâches reliées"], [z.evenementsMasques, "événements de l’agenda masqués"], [z.postsMasques, "publications de la com de l’agence masquées"]]
+      .forEach(([n, l]) => ul.appendChild(el("li", null, n + " " + l))); m.appendChild(ul);
+    m.appendChild(el("p","note", "Par statut : " + Object.entries(z.parStatut).map(([k, v]) => k + " " + v).join(", ") + "."));
+    (z.alertes || []).forEach(a => m.appendChild(el("p","note fi-al", a)));
+    const act = el("div","actions"); act.appendChild(btn("Annuler","", closeModal));
+    const go = btn("Lancer la reprise","lemon", async () => { if (!confirm("La sauvegarde du jour est faite ? La reprise démarre.")) return; go.disabled = true; go.textContent = "Reprise en cours…";
+      try { const x = await GC.api("POST","/api/g-fiches/reprise", { confirme: "oui" }); closeModal(); toast("Reprise faite : " + x.resume.fichesCreees + " fiches créées. Copie de sécurité : " + x.copie + "."); } catch(e){ toast(e.message); go.disabled = false; go.textContent = "Lancer la reprise"; } });
+    act.appendChild(go); m.appendChild(act); }); }
 const ID_SEL = new Set();
 function vIdees(root){
   const me = S.me || "Gabriel", all = (S.d.idees || []).slice().sort((a, b) => (b.at || "").localeCompare(a.at || ""));
@@ -3542,15 +3624,19 @@ function vIdees(root){
   sel.onchange = () => { S.ui.idClient = sel.value; remember(); render(); };
   const unseen = all.filter(i => !(i.seen || []).includes(me));
   const markAll = unseen.length ? btn("Tout marquer comme vu","sm", () => unseen.forEach(i => patch("idees", i.id, { seen: [...new Set((i.seen || []).concat(me))] }))) : null;
-  root.appendChild(head("Idées", "Les idées des clients et les nôtres, rangées par client. Coche des idées pour en faire une feuille de tournage.", [addBtn("Ajouter une idée", () => editIdee({})), btn("Ajouter une vidéo","", () => editIdeeVideo({})), esC() ? null : sel, markAll]));
+  const dbl = S.isOwner ? fiDoublons() : [], rep0 = S.me === "Matis" && S.isOwner && !(S.d.meta || []).some(x => x.id === "reprise-fiches");
+  root.appendChild(head("Idées", "Une fiche par contenu, de l’idée à la publication, rangée par client. Coche des idées pour en faire une feuille de tournage.", [addBtn("Ajouter une idée", () => editIdee({})), btn("Ajouter une vidéo","", () => editIdeeVideo({})), esC() ? null : sel, markAll,
+    dbl.length ? btn("Doublons à vérifier (" + dbl.length + ")","sm", () => fiDoublonsBox()) : null, rep0 ? btn("Reprise des fiches","sm", fiReprise) : null]));
   [...ID_SEL].forEach(id => { if (!all.some(i => i.id === id)) ID_SEL.delete(id); });
   if (ID_SEL.size){ const pk = all.filter(i => ID_SEL.has(i.id)), cls = [...new Set(pk.map(i => i.client))];
     const bar = el("div","id-selbar"); bar.appendChild(el("b", null, plural(pk.length, "idée cochée", "idées cochées") + (cls.length === 1 ? " · " + cls[0] : "")));
     const mk = btn("Créer la feuille de tournage","sm lemon", () => { if (cls.length !== 1) return toast("Coche des idées d’un seul client."); const it = pk.map(ideaToItem); ID_SEL.clear(); tgEdit({ client: cls[0], videos: it.filter(x => x.kind !== "photo"), photos: it.filter(x => x.kind === "photo") }); });
     mk.disabled = cls.length !== 1 || !writable(); if (cls.length !== 1) mk.title = "Coche des idées d’un seul client.";
     bar.append(mk, btn("Tout décocher","sm", () => { ID_SEL.clear(); render(); })); root.appendChild(bar); }
-  const fl = el("div","filters"); fl.appendChild(segm([["","Toutes"],["equipe","Envoyées par l’équipe"],["client","Envoyées par le client"]], src, v => { S.ui.idSrc = v; remember(); render(); })); root.appendChild(fl);
-  const list = all.filter(i => (!f || i.client === f) && (!src || (src === "equipe") === ideaInternal(i)));
+  const stf = S.ui.idSt === "toutes" ? "toutes" : "attente";
+  const fl = el("div","filters"); fl.appendChild(segm([["attente","À tourner et idées"],["toutes","Toutes les fiches"]], stf, v => { S.ui.idSt = v; remember(); render(); }));
+  fl.appendChild(segm([["","Toutes"],["equipe","Envoyées par l’équipe"],["client","Envoyées par le client"]], src, v => { S.ui.idSrc = v; remember(); render(); })); root.appendChild(fl);
+  const list = all.filter(i => (!f || i.client === f) && (!src || (src === "equipe") === ideaInternal(i)) && (stf === "toutes" || fiRank(fiStatut(i)) <= fiRank("À tourner")));
   if (!list.length){ root.appendChild(el("p","empty", src === "equipe" ? "Aucune idée interne pour l’instant. Ajoute-en une avec le bouton en haut." : "Rien pour l’instant. Les envois des clients arrivent ici.")); return; }
   const byClient = {}; list.forEach(i => (byClient[i.client || "Sans client"] = byClient[i.client || "Sans client"] || []).push(i));
   Object.keys(byClient).sort((a, b) => a.localeCompare(b, "fr")).forEach(cn => {
@@ -3563,15 +3649,18 @@ function vIdees(root){
       const t = el("div","id-ht"); t.append(el("b",null,ideaFrom(i)), el("small",null,(intl ? "" : (i.who ? i.who + ", " : "")) + waTime(i.at))); h.append(t, el("span","pill" + (intl ? " l1" : ""), intl ? (i.link ? "Vidéo" : i.kind === "Pas tourné" ? "Pas tourné" : "Interne") : (i.kind || "Idée")));
       { const cb = el("input","id-cb"); cb.type = "checkbox"; cb.checked = ID_SEL.has(i.id); cb.title = "Cocher pour la feuille de tournage"; cb.setAttribute("aria-label", cb.title); cb.disabled = !writable(); cb.onchange = () => { cb.checked ? ID_SEL.add(i.id) : ID_SEL.delete(i.id); render(); }; h.appendChild(cb); }
       c.appendChild(h);
-      if (i.shoot){ const sh = (S.d.shoots || []).find(x => x.id === i.shoot); c.appendChild(el("p","note id-st", "Prévue dans la feuille " + (i.shootNum || (sh && sh.num) || "de tournage"))); }
+      { const st = fiStatut(i), r = el("p","fi-row"); r.appendChild(el("span", fiCls(st), st)); if (i.format) r.appendChild(el("span","note", i.format));
+        if (isISO(i.date)) r.appendChild(el("span","note", (i.dateFixe ? "Publication le " : "Envisagée le ") + fmtD(i.date))); c.appendChild(r);
+        if (i.title && !i.link) c.appendChild(el("p","id-tx fi-t", i.title)); }
+      if (i.shoot && fiRank(fiStatut(i)) <= fiRank("À tourner")){ const sh = (S.d.shoots || []).find(x => x.id === i.shoot); c.appendChild(el("p","note id-st", "Prévue dans la feuille " + (i.shootNum || (sh && sh.num) || "de tournage"))); }
       else if (i.koShoot) c.appendChild(el("p","note id-st", "Pas faite au tournage " + i.koShoot));
       if (i.link){ const src = tgEmbed(tgHref(i.link) || i.link); if (src){ const fr = document.createElement("iframe"); fr.src = src; fr.className = "id-vid"; fr.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; fr.allowFullscreen = true; fr.loading = "lazy"; c.appendChild(fr); } if (i.title) c.appendChild(el("p","id-tx", i.title)); }
-      else if (i.text) c.appendChild(el("p","id-tx",i.text));
+      else if (i.text){ const tt = String(i.title || "").trim(), tx = tt && i.text.trim().startsWith(tt) ? i.text.trim().slice(tt.length).trim() : i.text; if (tx) c.appendChild(el("p","id-tx", tx)); }
       if ((i.files || []).length){ const m = el("div","id-media"); i.files.forEach(x => m.appendChild(attachEl(x))); c.appendChild(m); }
       const a = el("div","id-acts");
       if (!(i.seen || []).includes(me)) a.appendChild(btn("Marquer comme vu","sm", () => patch("idees", i.id, { seen: [...new Set((i.seen || []).concat(me))] })));
       if (intl){ const e = btn("Modifier","sm", () => i.link ? editIdeeVideo(i) : editIdee(i)); e.disabled = !writable(); a.appendChild(e); }
-      else { const g2 = (S.cgroups || []).find(x => x.name === i.client);
+      else { const e = btn("Fiche","sm", () => editIdee(i)); e.disabled = !writable(); a.appendChild(e); const g2 = (S.cgroups || []).find(x => x.name === i.client);
         if (g2) a.appendChild(btn("Répondre dans le groupe","sm lemon", () => { S.ui.msgMode = "main"; S.ui.msgCh = g2.ch; S.ui.waConv = true; remember(); go("messagerie"); })); }
       { let armed = false; const db = btn("Supprimer","sm danger", async () => { if (!armed){ armed = true; db.textContent = "Confirmer la suppression"; db.classList.add("armed"); setTimeout(() => { armed = false; db.textContent = "Supprimer"; db.classList.remove("armed"); }, 4000); return; } db.disabled = true; try { await remove("idees", i.id); toast("Idée supprimée (récupérable 30 jours dans la corbeille)."); } catch(e){ db.disabled = false; } }); db.disabled = !writable(); db.style.marginLeft = "auto"; a.appendChild(db); }
       c.appendChild(a); g.appendChild(c);
@@ -3891,24 +3980,40 @@ async function tgSyncRush(s, v){
     if (cur) return;
     // Même nomenclature que les rushs saisis à la main : date du tournage, AAAA-MM_Tournage(n), titre de la vidéo, « Edit … » pour un réel sans paroles
     const d = isISO(s.date) ? s.date : (v.doneAt || today()), t = (v.title || "").trim() || TG_KINDS[v.kind];
-    await save("rushes", rid, { client: s.client, shotAt: d, shoot: s.num || tgNum(s.client, d, s.id), content: v.kind === "muet" && !/^[ée]dit\b/i.test(t) ? "Edit " + t : t,
-      editor: (s.team || []).includes("Matis") ? "Matis" : "", link: "", status: "À monter", kind: "", fromShoot: s.id, silent: v.kind === "muet", note: (v.line || "").trim() });
+    // Fiche du contenu : l'idée de la feuille passe « Rush disponible » (le serveur la met à jour) ; plan bonus sans idée = nouvelle fiche créée par le serveur
+    await save("rushes", rid, Object.assign({ client: s.client, shotAt: d, shoot: s.num || tgNum(s.client, d, s.id), content: v.kind === "muet" && !/^[ée]dit\b/i.test(t) ? "Edit " + t : t,
+      editor: (s.team || []).includes("Matis") ? "Matis" : "", link: "", status: "À monter", kind: "", fromShoot: s.id, silent: v.kind === "muet", note: (v.line || "").trim() }, v.fromIdea ? { ideeId: v.fromIdea } : {}));
   } else if (cur && cur.status === "À monter" && cur.fromShoot === s.id){
     try { await S.db.collection("rushes").doc(rid).delete(); } catch(e){}
+    // « Fait » annulé : l'idée revient « À tourner » ; la fiche créée pour un plan bonus part à la corbeille (30 jours)
+    const fid = cur.ideeId || v.fromIdea || "f-r-" + rid, f = (S.d.idees || []).find(x => x.id === fid);
+    if (f && fid === "f-r-" + rid){ try { await S.db.collection("idees").doc(fid).delete(); } catch(e){} }
+    else if (f && f.rushId === rid) await patch("idees", fid, { statut: "À tourner", rushId: "" }).catch(() => {});
   }
 }
+/* Plan fait sans idée (plan bonus) : on propose les idées en attente du client, ou une nouvelle fiche. null = choix annulé */
+function tgChoisirIdee(ov, s){
+  const used = new Set(tgItems(s).map(v => v.fromIdea).filter(Boolean));
+  const free = (S.d.idees || []).filter(i => norm(i.client) === norm(s.client) && !used.has(i.id) && !i.rushId && fiRank(fiStatut(i)) <= fiRank("À tourner")).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+  if (!free.length) return Promise.resolve("");
+  return new Promise(ok => { const w = el("div","tg-pick"), c = el("div","tg-pick-c"); w.appendChild(c);
+    const end = v => { w.remove(); ok(v); };
+    c.append(el("h3", null, "Ce plan correspond à une idée ?"), el("p","muted","Il n’était pas prévu dans la feuille. Choisis l’idée en attente de " + s.client + ", ou crée une nouvelle fiche."));
+    const l = el("div","tg-pick-l"); free.slice(0, 12).forEach(i => { const b = el("button","tg-pick-i"); b.type = "button"; b.append(el("b", null, ideaLabel(i)), el("small", null, fiStatut(i) + (isISO(i.date) ? ", " + fmtD(i.date) : ""))); b.onclick = () => end(i.id); l.appendChild(b); }); c.appendChild(l);
+    const a = el("div","actions"); a.append(btn("Annuler","", () => end(null)), btn("Nouvelle idée","lemon", () => end(""))); c.appendChild(a); ov.appendChild(w); }); }
 
 /* « Pas possible » au tournage → l'élément repart dans les Idées du client (Matis, 26/11/2026) ; annulé → retiré des Idées */
 async function tgSyncIdea(s, v){
   const iid = "tg-" + s.id + "-" + v.id, ids = S.d.idees || [], cur = ids.find(i => i.id === iid), src = v.fromIdea && ids.find(i => i.id === v.fromIdea);
   if (v.status === "impossible"){
-    if (src){ await patch("idees", src.id, { shoot: "", shootNum: "", koShoot: s.num || fmtFR(s.date) }); return; }
+    if (src){ await patch("idees", src.id, { shoot: "", shootNum: "", koShoot: s.num || fmtFR(s.date), statut: "Idée" }); return; }
     if (cur) return;
     const me = S.me || "";
     await save("idees", iid, { internal: true, by: me, kind: "Pas tourné", client: s.client, at: new Date().toISOString(), seen: [me], fromShoot: s.id,
-      text: [v.title || TG_KINDS[v.kind], v.line].filter(Boolean).join("\n"), title: v.title || "", line: v.line || "", links: v.links || "", files: v.files || [], tgKind: v.kind, koShoot: s.num || fmtFR(s.date) });
+      text: [v.title || TG_KINDS[v.kind], v.line].filter(Boolean).join("\n"), title: v.title || "", line: v.line || "", links: v.links || "", files: v.files || [], tgKind: v.kind, koShoot: s.num || fmtFR(s.date), statut: "Idée" });
   } else {
-    if (src && !src.shoot) await patch("idees", src.id, { shoot: s.id, shootNum: s.num || "", koShoot: "" });
+    // « Pas possible » annulé : l'idée revient dans la feuille (À tourner) ; après « Fait », c'est le serveur qui la passe « Rush disponible »
+    if (src && !src.shoot) await patch("idees", src.id, Object.assign({ shoot: s.id, shootNum: s.num || "", koShoot: "" }, v.status ? {} : { statut: "À tourner" }));
     if (cur && cur.fromShoot === s.id){ try { await S.db.collection("idees").doc(iid).delete(); } catch(e){} }
   }
 }
@@ -3925,8 +4030,9 @@ const ideaLabel = i => (i.title || String(i.text || "").split("\n")[0] || (i.lin
 async function tgMarkIdeas(id, body, s0){
   // Un élément « Pas possible » laisse son idée libre : elle reste dans les Idées du client
   const now = new Set(tgItems(body).filter(v => v.status !== "impossible").map(v => v.fromIdea).filter(Boolean)), before = tgItems(s0 || {}).concat(tgItems(body)).map(v => v.fromIdea).filter(Boolean);
-  for (const iid of now){ const i = (S.d.idees || []).find(x => x.id === iid); if (i && (i.shoot !== id || i.shootNum !== (body.num || ""))) await patch("idees", iid, { shoot: id, shootNum: body.num || "" }).catch(() => {}); }
-  for (const iid of before) if (!now.has(iid)){ const i = (S.d.idees || []).find(x => x.id === iid); if (i && i.shoot === id) await patch("idees", iid, { shoot: "", shootNum: "" }).catch(() => {}); }
+  // Fiche du contenu : idée rattachée à une feuille = « À tourner » ; retirée de la feuille = « Idée »
+  for (const iid of now){ const i = (S.d.idees || []).find(x => x.id === iid); if (i && (i.shoot !== id || i.shootNum !== (body.num || "") || fiRank(fiStatut(i)) < fiRank("À tourner"))) await patch("idees", iid, Object.assign({ shoot: id, shootNum: body.num || "" }, fiRank(i.statut) < fiRank("À tourner") ? { statut: "À tourner" } : {})).catch(() => {}); }
+  for (const iid of before) if (!now.has(iid)){ const i = (S.d.idees || []).find(x => x.id === iid); if (i && i.shoot === id) await patch("idees", iid, Object.assign({ shoot: "", shootNum: "" }, fiStatut(i) === "À tourner" ? { statut: "Idée" } : {})).catch(() => {}); }
 }
 
 /* Mode tournage : une slide par vidéo puis par photo, swipe, Fait / Pas possible, retour en arrière */
@@ -3943,6 +4049,9 @@ function tgLive(s0){
   document.body.appendChild(ov); document.documentElement.classList.add("tg-lock");
   const close = () => { ov.remove(); document.documentElement.classList.remove("tg-lock"); document.removeEventListener("keydown", key); };
   const persist = async v => {
+    if (v.status === "fait" && v.kind !== "photo" && !v.fromIdea && !(S.d.rushes || []).some(r => r.id === "sh-" + s.id + "-" + v.id)){
+      const iid = await tgChoisirIdee(ov, s); if (iid === null) throw new Error("annulé");
+      if (iid){ v.fromIdea = iid; await patch("idees", iid, { shoot: s.id, shootNum: s.num || "", koShoot: "" }).catch(() => {}); } }
     const body = { videos: s.videos || [], photos: s.photos || [] };
     try { await patch("shoots", s.id, body); await tgSyncRush(s, v); await tgSyncIdea(s, v); } catch(e){ toast("Pas enregistré : vérifie la connexion, puis refais le choix."); throw e; }
   };
@@ -4253,6 +4362,8 @@ function esEditorial(root, c){
   if (canSee("publications")){ loadPubs(mk); R = (S.pubs || {})[mk]; row = R && (R.rows || R.plan || []).find(r => r.client === c.name) || (R && (R.rows || R.plan || []).find(r => esSame(r.client, c.name)));
     (row && row.items || []).forEach(x => { if (x.d) put(x.d.slice(0, 10), { k: "pub", x }); }); }
   if (canSee("agenda")) S.d.events.filter(e => e.client === c.name && e.type === "Éditorial" && isISO(e.date) && e.date.slice(0, 7) === mk).forEach(e => put(e.date, { k: "ev", e }));
+  // Fiches de contenu datées (une seule fiche par contenu) ; celles déjà vues sur Metricool ne sont pas répétées
+  if (canSee("idees")) (S.d.idees || []).filter(f => esSame(f.client, c.name) && isISO(f.date) && f.date.slice(0, 7) === mk && !(row && fiRank(fiStatut(f)) >= fiRank("Programmée") && f.mcId)).forEach(f => put(f.date, { k: "fi", f }));
   if (canSee("clients")) S.d.cevents.filter(e => e.client === c.name && isISO(e.date) && e.date.slice(0, 7) === mk).forEach(e => put(e.date, { k: "ce", e }));
   // Bilan du mois
   if (canSee("publications")){ const st = el("div","es-stats");
@@ -4273,6 +4384,7 @@ function esEditorial(root, c){
           if (x.img){ const im = el("img"); im.src = x.img; im.alt = ""; im.loading = "lazy"; n.appendChild(im); } else n.appendChild(el("i", null, x.vid ? "▶" : "■"));
           n.appendChild(el("span", null, (x.sub === "bio" ? "Lire la bio · " : "") + (x.text || (x.vid ? "Réel" : "Post")).slice(0, 60))); n.title = (x.st === "done" ? "Postée" : x.st === "err" ? "Erreur" : "Programmée") + " · " + (x.text || ""); }
         else if (o.k === "ev"){ n = el("button","es-ev", (o.e.time ? fmtTime(o.e.time) + " " : "") + (o.e.title || "Éditorial")); n.type = "button"; n.onclick = () => openEvent(o.e); }
+        else if (o.k === "fi"){ const st = fiStatut(o.f); n = el("button","es-ev fi" + (fiRank(st) < fiRank("Rush disponible") ? " sans" : ""), ideaLabel(o.f)); n.type = "button"; n.title = st + (o.f.dateFixe ? ", date confirmée" : ", date envisagée"); n.onclick = () => editIdee(o.f); }
         else { n = el("button","es-ev ce", o.e.subject || "Temps fort"); n.type = "button"; n.onclick = () => openCevent(o.e); }
         cell.appendChild(n); });
       g.appendChild(cell); }
@@ -5352,6 +5464,7 @@ render();
   COLLS.forEach(c => {
     db.collection(c).onSnapshot(snap => {
       S.d[c] = snap.docs.filter(d => d.exists).map(d => Object.assign({id: d.id}, d.data()));
+      if (MASQUE[c]) S.d[c] = S.d[c].filter(MASQUE[c]);
       if (c === "messages") notifyNew();
       S.got[c] = true; if (!S.ready && COLLS.every(x => S.got[x])) S.ready = true;
       renderSoon();
