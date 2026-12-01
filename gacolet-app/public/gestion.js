@@ -3870,12 +3870,19 @@ function tgEdit(s0){
       const ib = btn("+ Depuis les idées","sm", () => {
         if (!pick.hidden){ pick.hidden = true; return; }
         const cl = iClient.value.trim(); if (!cl){ toast("Indique d’abord le client."); iClient.focus(); return; }
-        const used = new Set(tgItems(s).map(v => v.fromIdea).filter(Boolean));
-        const free = (S.d.idees || []).filter(i => norm(i.client) === norm(cl) && !used.has(i.id) && (!i.shoot || i.shoot === s.id)).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+        // Idées d'un autre client du même secteur (Matis, 01/12/2026) : une idée refusée chez l'un peut servir chez l'autre ; elle est copiée à l'enregistrement
+        const used = new Set(tgItems(s).map(v => v.fromIdea).filter(Boolean)), sc = ["client","secteur","tous"].includes(S.ui.tgIdScope) ? S.ui.tgIdScope : "client", met = tgMetier(cl);
+        const free = (S.d.idees || []).filter(i => !used.has(i.id) && (!i.shoot || i.shoot === s.id) && !i.rushId && fiRank(fiStatut(i)) <= fiRank("À tourner")
+          && (norm(i.client) === norm(cl) || (sc !== "client" && i.client && (sc === "tous" || tgMemeSecteur(met, tgMetier(i.client))))))
+          .sort((a, b) => (norm(a.client) === norm(cl) ? 0 : 1) - (norm(b.client) === norm(cl) ? 0 : 1) || (b.at || "").localeCompare(a.at || ""));
         pick.textContent = "";
-        if (!free.length) pick.appendChild(el("p","muted","Aucune idée libre pour " + cl + "."));
-        else { free.forEach(i => { const l = el("label","tg-ip"), cb = el("input"); cb.type = "checkbox"; cb.value = i.id; l.append(cb, el("span", null, ideaLabel(i)), el("small", null, i.link ? "Vidéo" : i.kind || "Idée")); pick.appendChild(l); });
-          const ok = btn("Ajouter à la feuille","sm lemon", () => { [...pick.querySelectorAll("input:checked")].forEach(cb => { const it = ideaToItem(free.find(x => x.id === cb.value)); s[it.kind === "photo" ? "photos" : "videos"].push(it); }); pick.hidden = true; draw("videos"); draw("photos"); }); ok.type = "button"; pick.appendChild(ok); }
+        pick.appendChild(segm([["client","Ce client"],["secteur","Même secteur"],["tous","Tous les clients"]], sc, v => { S.ui.tgIdScope = v; remember(); pick.hidden = true; ib.click(); }));
+        if (sc === "secteur" && !met) pick.appendChild(el("p","note","Le métier de " + cl + " n’est pas renseigné dans sa fiche client : impossible de trouver son secteur."));
+        if (!free.length) pick.appendChild(el("p","muted", sc === "client" ? "Aucune idée libre pour " + cl + "." : "Aucune idée libre trouvée."));
+        else { free.forEach(i => { const autre = norm(i.client) !== norm(cl), l = el("label","tg-ip"), cb = el("input"); cb.type = "checkbox"; cb.value = i.id; l.append(cb, el("span", null, ideaLabel(i)), el("small", null, (autre ? i.client + " · " : "") + (i.link ? "Vidéo" : i.kind || "Idée"))); pick.appendChild(l); });
+          const ok = btn("Ajouter à la feuille","sm lemon", () => { [...pick.querySelectorAll("input:checked")].forEach(cb => { const src = free.find(x => x.id === cb.value), it = ideaToItem(src);
+            if (norm(src.client) !== norm(cl)) it._copie = { id: src.id, client: src.client };   // copiée pour ce client à l'enregistrement, l'idée d'origine ne bouge pas
+            s[it.kind === "photo" ? "photos" : "videos"].push(it); }); pick.hidden = true; draw("videos"); draw("photos"); }); ok.type = "button"; pick.appendChild(ok); }
         pick.hidden = false; });
       ib.type = "button"; adds.appendChild(ib); }
     sec("Photos", "photos", [["+ Photo","photo"]]);
@@ -3899,7 +3906,8 @@ function tgEdit(s0){
         team: [...team].concat(iTeamX.value.split(",").map(x => x.trim()).filter(Boolean)),
         videos: s.videos.map(clean), photos: s.photos.map(clean), broll: iRoll.value.trim(), rules: iRules.value.trim() });
       const id = s.id || tgId(); ok.disabled = true;
-      try { await save("shoots", id, body); await tgSyncEvent(id, body); await tgMarkIdeas(id, body, s0); closeModal(); toast("Feuille enregistrée, tournage ajouté à l’agenda."); }
+      try { await tgCopieIdees(s, body, client);
+        await save("shoots", id, body); await tgSyncEvent(id, body); await tgMarkIdeas(id, body, s0); closeModal(); toast("Feuille enregistrée, tournage ajouté à l’agenda."); }
       catch(x){ ok.disabled = false; }
     };
     act.append(cancel, ok); m.appendChild(act);
@@ -4017,6 +4025,18 @@ async function tgSyncIdea(s, v){
     if (cur && cur.fromShoot === s.id){ try { await S.db.collection("idees").doc(iid).delete(); } catch(e){} }
   }
 }
+/* Même secteur : même métier dans la fiche client, ou un mot de 5 lettres ou plus en commun (« garage automobile » / « garage poids lourds ») */
+function tgMetier(name){ const c = (S.d.clients || []).find(x => norm(x.name) === norm(name)); return String((c && c.metier) || "").trim(); }
+function tgMemeSecteur(a, b){ if (!a || !b) return false; const k = x => norm(x).replace(/[^a-z0-9]+/g, " ").trim(); if (k(a) === k(b)) return true;
+  const A = new Set(k(a).split(" ").filter(w => w.length >= 5)); return k(b).split(" ").some(w => w.length >= 5 && A.has(w)); }
+/* Enregistrement d'une feuille : chaque idée prise chez un autre client devient une fiche de ce client (repriseDe), « À tourner » ; le plan pointe sur la copie */
+async function tgCopieIdees(s, body, client){ const me = S.me || "";
+  for (const key of ["videos","photos"]) for (let k = 0; k < (s[key] || []).length; k++){ const v = s[key][k]; if (!v._copie) continue;
+    const src = (S.d.idees || []).find(x => x.id === v._copie.id) || {}, nid = "cp-" + tgId();
+    await save("idees", nid, { internal: true, by: me, kind: src.kind === "Vidéo" ? "Vidéo" : "Idée interne", client, at: new Date().toISOString(), seen: me ? [me] : [],
+      title: src.title || "", text: src.text || "", line: src.line || "", link: src.link || "", links: src.links || "", files: src.files || [], tgKind: src.tgKind || v.kind, format: src.format || "",
+      statut: "À tourner", repriseDe: v._copie.id, repriseDeClient: v._copie.client });
+    v.fromIdea = nid; delete v._copie; if (body[key] && body[key][k] && body[key][k].id === v.id) body[key][k].fromIdea = nid; } }
 /* Idée → élément de feuille de tournage (titre, précision, liens et fichiers d'exemple repris) */
 function ideaToItem(i){
   const t = String(i.text || "").trim(), lines = t.split("\n").map(x => x.trim()).filter(x => x && !/^https?:\/\//i.test(x));
