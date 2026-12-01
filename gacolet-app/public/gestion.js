@@ -4452,6 +4452,13 @@ function render(){
   document.body.classList.toggle("focus-full", S.view === "focus");
   if (S.failed){ root.appendChild(head("Gestionnaire", "")); root.appendChild(el("p","empty",S.failed)); return; }
   if (!S.ready){ root.appendChild(head(VIEWS.find(v => v[0] === S.view)[1], "")); root.appendChild(skeleton()); return; }
+  /* Appli iPhone : la conversation s'ouvre dans l'écran natif (clavier, défilement et balayage d'iOS), la page garde la liste (01/12/2026) */
+  { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise && S.view === "messagerie" && S.ui.waConv && matchMedia("(max-width:900px)").matches){
+      const mode = S.ui.msgMode || "main", ch = mode === "shoot" ? S.ui.msgShoot : S.ui.msgCh;
+      if (ch){ S.ui.waConv = false; remember(); const me = S.me || "Gabriel", av = {}; (S.team || []).forEach(x => { if (x.avatar) av[x.name] = x.avatar; });
+        let key = ""; try { key = localStorage.getItem("gacolet-gestion-cle") || ""; } catch(e){}
+        try { C.nativePromise("GacoletChat", "open", { ch, me, token: key, meHeader: encodeURIComponent(me), base: location.origin, title: (mode === "shoot" ? "Tournage, " : "") + chName(ch), sub: "", avatars: av,
+          messages: (S.d.messages || []).filter(m => m.ch === ch) }).catch(() => {}); } catch(e){} } } }
   try { RENDER[S.view](root); cardLabels(root); if (Object.keys(hx).length) root.querySelectorAll(".ag-side,.chips,.tabs,.segm").forEach((x, i) => { const k = x.className + "|" + i; if (hx[k]) x.scrollLeft = hx[k]; }); } catch(x){ root.appendChild(el("p","err","Affichage impossible : "+(x && x.message))); console.error(x); }
   if (S.preview){ const b = el("div","pv-bar"); b.append(el("span",null,"Aperçu : tu vois l’application comme "+S.me+". Lecture seule.")); b.appendChild(btn("Quitter l’aperçu","sm", () => { GC.setAs(""); location.hash = "#parametres"; location.reload(); })); root.insertBefore(b, root.firstChild); }
   else if (S.canWrite === false) root.insertBefore(el("p","status","Consultation seule."), root.firstChild);
@@ -5246,6 +5253,8 @@ render();
 
 })();
 /* Agenda : raccourcis clavier comme Google Agenda (J jour, S ou W semaine, M mois, L liste, T aujourd'hui, flèches ou N/P et J/K pour avancer et reculer, C créer) */
+/* Retour de l'écran natif de conversation (appli iPhone) : la liste se met à jour (lus, derniers messages) */
+window.GCX_native = (what, ch) => { try { if (ch) S.ui[seenKey(ch)] = lastSeenAt(ch); remember(); GC.sync && GC.sync(); render(); } catch(e){} };
 /* Accès pour les rubriques chargées à part (refs.js, 29/11/2026) */
 window.GCX = { VIEWS, NAV_GROUPS, ICONS, SHORT, RENDER, el, head, btn, segm, fmtD, toast, writable, skeleton, renderSoon, render, fromHash, get S(){ return S; } };
 const AG_KEYS = {};
