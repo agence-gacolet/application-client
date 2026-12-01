@@ -203,7 +203,8 @@ module.exports = function (app, { db, wrap, root }) {
     if (Date.now() - t.at > 10 * 60000) { t.n = 0; t.at = Date.now(); }
     if (t.n >= 10) return res.status(429).json({ error: "Trop d’essais. Réessaie dans quelques minutes." });
     const username = String((req.body && req.body.username) || "").trim().toLowerCase(), pw = String((req.body && req.body.password) || "");
-    const u = username ? await db.one("SELECT * FROM gusers WHERE username = ?", [username]) : null;
+    // Identifiant ou adresse de courriel (Paramètres > Mon compte) : les deux ouvrent le même compte
+    const u = !username ? null : username.includes("@") ? await userByMail(username) : await db.one("SELECT * FROM gusers WHERE username = ?", [username]);
     if (u && !Number(u.disabled) && u.pass && checkPw(pw, u.pass)) { tries.delete(ip); return res.json({ key: makeToken(u) }); }
     if (process.env.ADMIN_PASSWORD && pw === process.env.ADMIN_PASSWORD) { tries.delete(ip); return res.json({ key: legacyKey(), secours: true }); }
     t.n++; tries.set(ip, t);
@@ -212,6 +213,51 @@ module.exports = function (app, { db, wrap, root }) {
     res.status(401).json({ error: "Identifiant ou mot de passe incorrect." });
   }));
   const infoOf = u => { try { return JSON.parse(u.info || "{}"); } catch (e) { return {}; } };
+  async function userByMail(mail) {
+    const m = String(mail || "").trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(m)) return null;
+    return (await db.all("SELECT * FROM gusers WHERE disabled = 0")).find(r => String(infoOf(r).email || "").trim().toLowerCase() === m) || null;
+  }
+
+  // ---------- Mot de passe oublié : code à 6 chiffres par courriel, valable 15 minutes ----------
+  // Envoi par la boîte de l'agence : variables SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM sur le serveur (Infomaniak).
+  const RESET = new Map(); // id du compte → { h: empreinte du code, exp, n: essais }
+  const smtpPret = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  async function envoyerMail(to, subject, text) {
+    const nodemailer = require("nodemailer");
+    const port = Number(process.env.SMTP_PORT || 465);
+    const t = nodemailer.createTransport({ host: process.env.SMTP_HOST, port, secure: port === 465, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
+    await t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text });
+  }
+  const hashCode = c => crypto.createHash("sha256").update(SECRET + ":" + c).digest("hex");
+  app.post("/api/g-reset/demande", wrap(async (req, res) => {
+    await ensure();
+    const ip = req.ip || "x", t = tries.get(ip) || { n: 0, at: Date.now() };
+    if (Date.now() - t.at > 10 * 60000) { t.n = 0; t.at = Date.now(); }
+    if (t.n >= 10) return res.status(429).json({ error: "Trop d’essais. Réessaie dans quelques minutes." });
+    t.n++; tries.set(ip, t);
+    if (!smtpPret()) return res.status(503).json({ error: "L’envoi de courriels n’est pas encore réglé. Demande à Gabriel ou Matis de te donner un nouveau mot de passe." });
+    const u = await userByMail(req.body && req.body.email);
+    // Même réponse que l'adresse soit connue ou non : on ne révèle pas qui a un compte
+    if (u) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+      RESET.set(u.id, { h: hashCode(code), exp: Date.now() + 15 * 60000, n: 0 });
+      try { await envoyerMail(infoOf(u).email, "Gacolet : ton code pour changer de mot de passe",
+        "Bonjour " + u.name + ",\n\nTon code : " + code + "\nIl est valable 15 minutes.\n\nSi tu n’as rien demandé, ignore ce message : ton mot de passe ne change pas.\n\nAgence Gacolet"); }
+      catch (e) { RESET.delete(u.id); return res.status(502).json({ error: "Le courriel n’est pas parti. Réessaie dans un moment." }); }
+    }
+    res.json({ ok: true });
+  }));
+  app.post("/api/g-reset/code", wrap(async (req, res) => {
+    await ensure();
+    const b = req.body || {}, u = await userByMail(b.email), r = u && RESET.get(u.id), next = String(b.next || "");
+    if (!r || r.exp < Date.now() || r.n >= 5) { if (u) RESET.delete(u.id); return res.status(400).json({ error: "Code expiré. Demande un nouveau code." }); }
+    if (!eq(hashCode(String(b.code || "").trim()), r.h)) { r.n++; return res.status(400).json({ error: "Code incorrect." }); }
+    if (next.length < 8) return res.status(400).json({ error: "Le nouveau mot de passe doit faire au moins 8 caractères." });
+    RESET.delete(u.id);
+    const pv = Number(u.pv) + 1;
+    await db.run("UPDATE gusers SET pass = ?, pv = ? WHERE id = ?", [hashPw(next), pv, u.id]);
+    res.json({ ok: true, key: makeToken(Object.assign({}, u, { pv })) });
+  }));
   app.get("/api/g-access", auth, ownerOnly, wrap(async (req, res) => {
     const c = await accCfg(); res.json({ roles: Object.assign({}, DEFAULT_VIEWS, c.roles || {}), people: c.people || {}, pages: Object.keys(VIEW_COLLS) });
   }));
@@ -1108,7 +1154,7 @@ module.exports = function (app, { db, wrap, root }) {
   const cgOf = c => "cg:" + c.id;
   /* Membres de l’équipe dans les groupes d’un client (Matis, 17/11) : groupe principal = Gabriel et Clara, groupe tournage = Gabriel et Matis,
      on peut en ajouter. Réglage { "<id client>": { main: [noms], shoot: [noms] } } dans cfg/cgmembers. */
-  const CGM_DEF = { main: ["Gabriel", "Clara"], shoot: ["Gabriel", "Matis"] };
+  const CGM_DEF = { main: ["Gabriel", "Clara", "Anaïs"], shoot: ["Gabriel", "Matis"] }; // membres par défaut (Anaïs ajoutée aux principaux, Matis 01/12/2026)
   let CGM = null; const cgmCfg = async () => { if (!CGM) CGM = (await current("cfg", "cgmembers")) || {}; return CGM; };
   async function cgMembers(cid){
     const team = (await db.all("SELECT name FROM gusers WHERE disabled = 0 ORDER BY created_at")).map(r => r.name);
