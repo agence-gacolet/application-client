@@ -4387,6 +4387,11 @@ function renderTabs(){
   if (badge.messagerie) more.appendChild(el("span","n",String(badge.messagerie)));
   more.onclick = openMore; m.insertBefore(more, m.firstChild); // à gauche, du côté où le menu s’ouvre
   $("#mbar-title").textContent = SHORT[S.view] || "";
+  /* Appli iPhone : barre d'onglets native flottante (façon WhatsApp) ; celle de la page reste en place mais invisible pour garder les mêmes marges (01/12/2026) */
+  { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise){
+      const tabs = [{ k: "plus", label: "Plus", badge: badge.messagerie && !mm.includes("messagerie") ? badge.messagerie : 0, current: !mm.includes(S.view) }]
+        .concat(mm.filter(canSee).map(k => ({ k, label: SHORT[k] || k, badge: badge[k] || 0, current: k === S.view })));
+      const sig = JSON.stringify(tabs); if (sig !== NATIVE_TABS){ NATIVE_TABS = sig; try { C.nativePromise("GacoletChat", "tabs", { tabs }).then(() => document.documentElement.classList.add("native-tabs")).catch(() => { NATIVE_TABS = "x"; document.documentElement.classList.remove("native-tabs"); }); } catch(e){} } } }
   $("#me-name").textContent = me;
 }
 /* Menu « Plus » du téléphone : tiroir qui glisse depuis la gauche (profil en haut, grandes rubriques, puis réglages), comme les applis iPhone */
@@ -4425,7 +4430,7 @@ function openMore(){
   document.body.appendChild(wrap); requestAnimationFrame(() => wrap.classList.add("open"));
 }
 let rq = 0;
-let NATIVE_LIST = false;
+let NATIVE_LIST = false, NATIVE_TABS = "";
 function renderSoon(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
 /* Sur téléphone, chaque ligne de tableau devient une carte : on recopie l’intitulé de colonne sur chaque case. */
 function cardLabels(root){
@@ -4468,7 +4473,7 @@ function render(){
         const per = {}; const messages = (S.d.messages || []).filter(m => chs.has(m.ch)).sort((x, y) => (y.at || "").localeCompare(x.at || "")).filter(m => (per[m.ch] = (per[m.ch] || 0) + 1) <= 300);
         const tb = document.getElementById("mtabs");
         NATIVE_LIST = true;
-        try { C.nativePromise("GacoletChat", "showList", { me, token: key, meHeader: encodeURIComponent(me), base: location.origin, avatars: av, convs, seen, messages, openCh, tabH: tb ? tb.offsetHeight : 80 }).catch(() => {}); } catch(e){} } }
+        try { C.nativePromise("GacoletChat", "showList", { me, token: key, meHeader: encodeURIComponent(me), base: location.origin, avatars: av, team: (S.team || []).filter(x => !x.disabled && x.role && x.name !== me).map(x => x.name), convs, seen, messages, openCh, tabH: tb ? tb.offsetHeight : 80 }).catch(() => {}); } catch(e){} } }
     else if (native && NATIVE_LIST){ NATIVE_LIST = false; try { C.nativePromise("GacoletChat", "hideList", {}).catch(() => {}); } catch(e){} } }
   try { RENDER[S.view](root); cardLabels(root); if (Object.keys(hx).length) root.querySelectorAll(".ag-side,.chips,.tabs,.segm").forEach((x, i) => { const k = x.className + "|" + i; if (hx[k]) x.scrollLeft = hx[k]; }); } catch(x){ root.appendChild(el("p","err","Affichage impossible : "+(x && x.message))); console.error(x); }
   if (S.preview){ const b = el("div","pv-bar"); b.append(el("span",null,"Aperçu : tu vois l’application comme "+S.me+". Lecture seule.")); b.appendChild(btn("Quitter l’aperçu","sm", () => { GC.setAs(""); location.hash = "#parametres"; location.reload(); })); root.insertBefore(b, root.firstChild); }
@@ -5265,6 +5270,10 @@ render();
 })();
 /* Agenda : raccourcis clavier comme Google Agenda (J jour, S ou W semaine, M mois, L liste, T aujourd'hui, flèches ou N/P et J/K pour avancer et reculer, C créer) */
 /* Retour de l'écran natif de conversation (appli iPhone) : la liste se met à jour (lus, derniers messages) */
+/* Appli iPhone : la barre d'onglets native s'efface quand un menu ou une fenêtre de la page est ouvert (menu Plus, fiches, formulaires) */
+{ let lastL = null; setInterval(() => { const C = window.Capacitor; if (!(C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise)) return;
+    const n = BK_STACK.length > 0 || !!document.querySelector(".dr-wrap"); if (n !== lastL){ lastL = n; try { C.nativePromise("GacoletChat", "tabsHidden", { hidden: n }).catch(() => {}); } catch(e){} } }, 250); }
+window.GCX_tab = k => { try { if (k === "plus") openMore(); else go(k); } catch(e){} };
 window.GCX_native = (what, ch) => { try { if (ch) S.ui[seenKey(ch)] = lastSeenAt(ch); remember(); GC.sync && GC.sync(); render(); } catch(e){} };
 /* Accès pour les rubriques chargées à part (refs.js, 29/11/2026) */
 window.GCX = { VIEWS, NAV_GROUPS, ICONS, SHORT, RENDER, el, head, btn, segm, fmtD, toast, writable, skeleton, renderSoon, render, fromHash, get S(){ return S; } };

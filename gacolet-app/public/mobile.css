@@ -191,3 +191,6 @@
   .wk-narrow .wk-ev .tm{font-size:8.5px;opacity:.85}
   .wk-narrow .wk-body{max-height:calc(100dvh - 300px)}
 }
+
+/* Appli iPhone : la barre d'onglets est native (flottante, façon WhatsApp) ; celle de la page garde sa place mais ne se voit plus (01/12/2026) */
+html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!important}
