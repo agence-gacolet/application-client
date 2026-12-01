@@ -4425,6 +4425,7 @@ function openMore(){
   document.body.appendChild(wrap); requestAnimationFrame(() => wrap.classList.add("open"));
 }
 let rq = 0;
+let NATIVE_LIST = false;
 function renderSoon(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
 /* Sur téléphone, chaque ligne de tableau devient une carte : on recopie l’intitulé de colonne sur chaque case. */
 function cardLabels(root){
@@ -4452,13 +4453,23 @@ function render(){
   document.body.classList.toggle("focus-full", S.view === "focus");
   if (S.failed){ root.appendChild(head("Gestionnaire", "")); root.appendChild(el("p","empty",S.failed)); return; }
   if (!S.ready){ root.appendChild(head(VIEWS.find(v => v[0] === S.view)[1], "")); root.appendChild(skeleton()); return; }
-  /* Appli iPhone : la conversation s'ouvre dans l'écran natif (clavier, défilement et balayage d'iOS), la page garde la liste (01/12/2026) */
-  { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise && S.view === "messagerie" && S.ui.waConv && matchMedia("(max-width:900px)").matches){
-      const mode = S.ui.msgMode || "main", ch = mode === "shoot" ? S.ui.msgShoot : S.ui.msgCh;
-      if (ch){ S.ui.waConv = false; remember(); const me = S.me || "Gabriel", av = {}; (S.team || []).forEach(x => { if (x.avatar) av[x.name] = x.avatar; });
+  /* Appli iPhone : la messagerie entière (liste façon WhatsApp et conversations) est un écran natif posé sur la page ; la barre d'onglets du bas reste celle de la page (01/12/2026) */
+  { const C = window.Capacitor, native = C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise && matchMedia("(max-width:900px)").matches;
+    if (native && S.ready && S.view === "messagerie"){
+      const me = S.me || "Gabriel", av = {}; (S.team || []).forEach(x => { if (x.avatar) av[x.name] = x.avatar; });
+      const openCh = S.ui.waConv ? ((S.ui.msgMode || "main") === "shoot" ? S.ui.msgShoot : S.ui.msgCh) : ""; if (S.ui.waConv){ S.ui.waConv = false; remember(); }
+      if (!NATIVE_LIST || openCh){
         let key = ""; try { key = localStorage.getItem("gacolet-gestion-cle") || ""; } catch(e){}
-        try { C.nativePromise("GacoletChat", "open", { ch, me, token: key, meHeader: encodeURIComponent(me), base: location.origin, title: (mode === "shoot" ? "Tournage, " : "") + chName(ch), sub: "", avatars: av,
-          messages: (S.d.messages || []).filter(m => m.ch === ch) }).catch(() => {}); } catch(e){} } } }
+        const convs = [], seen = {}, chs = new Set();
+        ["main","shoot"].forEach(mode => msgChannels(mode).forEach(k => { if (chs.has(k)) return; chs.add(k);
+          const dm = String(k).startsWith("dm:"), cdm = String(k).startsWith("cdm:"), nm = chName(k) + (cdm ? " (privé)" : "");
+          convs.push({ ch: k, mode, title: nm, group: !dm && !cdm, avatar: dm ? personAvatar(dmOther(k)) : (clientLogo(cdm ? cdmClient(k) : chName(k)) || (String(k).replace(/^tg:/, "").includes(":") ? "" : "/icon-192.png")) });
+          const a = S.ui[seenKey(k)] || "", b = ((window.GC_LIVE || {}).mine || {})[k] || ""; seen[k] = a > b ? a : b; }));
+        const per = {}; const messages = (S.d.messages || []).filter(m => chs.has(m.ch)).sort((x, y) => (y.at || "").localeCompare(x.at || "")).filter(m => (per[m.ch] = (per[m.ch] || 0) + 1) <= 300);
+        const tb = document.getElementById("mtabs");
+        NATIVE_LIST = true;
+        try { C.nativePromise("GacoletChat", "showList", { me, token: key, meHeader: encodeURIComponent(me), base: location.origin, avatars: av, convs, seen, messages, openCh, tabH: tb ? tb.offsetHeight : 80 }).catch(() => {}); } catch(e){} } }
+    else if (native && NATIVE_LIST){ NATIVE_LIST = false; try { C.nativePromise("GacoletChat", "hideList", {}).catch(() => {}); } catch(e){} } }
   try { RENDER[S.view](root); cardLabels(root); if (Object.keys(hx).length) root.querySelectorAll(".ag-side,.chips,.tabs,.segm").forEach((x, i) => { const k = x.className + "|" + i; if (hx[k]) x.scrollLeft = hx[k]; }); } catch(x){ root.appendChild(el("p","err","Affichage impossible : "+(x && x.message))); console.error(x); }
   if (S.preview){ const b = el("div","pv-bar"); b.append(el("span",null,"Aperçu : tu vois l’application comme "+S.me+". Lecture seule.")); b.appendChild(btn("Quitter l’aperçu","sm", () => { GC.setAs(""); location.hash = "#parametres"; location.reload(); })); root.insertBefore(b, root.firstChild); }
   else if (S.canWrite === false) root.insertBefore(el("p","status","Consultation seule."), root.firstChild);
