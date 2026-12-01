@@ -915,7 +915,65 @@ function item(a, b, sub, c, onClick, color){
 }
 
 /* ---------- Accueil ---------- */
-function vAccueil(root){
+/* Nouvel accueil (01/12/2026, validé par Matis sur maquette) : la date en grand dans la typo de l'agence, une carte citron pour ce qui arrive maintenant, puis « Ensuite ».
+   ARCHIVE : l'ancien accueil est gardé tel quel plus bas (vAccueilV1). Pour revenir en arrière : passer ACCUEIL_V1 à true. */
+const ACCUEIL_V1 = false;
+function vAccueil(root){ if (ACCUEIL_V1) return vAccueilV1(root);
+  const me = S.me || "Gabriel", t0 = today(), now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  const DAYS_L = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"], MON_L = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+  const mine = e => !(e.who || []).length || (e.who || []).includes(me);
+  const evs = S.d.events.filter(e => e.date === t0 && e.status !== "Annulé" && e.type !== "Éditorial" && mine(e)).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
+  const endOf = e => { const a = tmin(e.time); return a == null ? 24 * 60 : a + evDur(e); };
+  const tasks = openTasks().filter(x => x.who === me && isISO(x.date) && x.date <= t0).sort((a, b) => a.date.localeCompare(b.date));
+  const evTitle = e => (e.type === "Tournage" ? "Tournage " : e.type === "Rendez-vous" ? "Rendez-vous " : "") + (e.client || "") + (e.title && e.type !== "Tournage" ? (e.client ? " · " : "") + e.title : "") || e.title || e.type || "Événement";
+  const W = el("section","ac2");
+  const top = el("div","ac2-top"); const brand = el("div","ac2-brand"); brand.append(el("span","ac2-mark"), el("span",null,"Agence Gacolet")); top.appendChild(brand);
+  const av = avatarEl(me, 34); av.classList.add("av-click"); av.onclick = () => profileCard(me); top.appendChild(av); W.appendChild(top);
+  const date = el("h1","ac2-date"); date.append(el("span",null, DAYS_L[now.getDay()].replace(/^./, c => c.toUpperCase()) + " " + now.getDate()), el("span","ac2-mon", MON_L[now.getMonth()])); W.appendChild(date);
+  const hello = now.getHours() < 5 ? "Bonne nuit" : now.getHours() < 18 ? "Bonjour" : "Bonsoir";
+  const nEv = evs.length; W.appendChild(el("p","ac2-say", hello + " " + me + ", " + (nEv ? nEv + (nEv > 1 ? " rendez-vous" : " rendez-vous") + " aujourd’hui." : tasks.length ? (tasks.length > 1 ? tasks.length + " tâches à rendre." : "une tâche à rendre.") : "rien de prévu aujourd’hui.")));
+  // La carte citron : l'événement en cours ou le prochain, sinon la tâche la plus urgente
+  const cur = evs.find(e => endOf(e) > nowMin);
+  const card = el("div","ac2-card");
+  if (cur){
+    const st = tmin(cur.time), mins = st == null ? null : st - nowMin;
+    const when = st == null ? "Aujourd’hui" : mins <= 0 ? "En cours" : mins < 60 ? "Dans " + mins + " min" : "Dans " + Math.floor(mins / 60) + " h" + (mins % 60 ? " " + String(mins % 60).padStart(2, "0") : "");
+    const hd = el("div","ac2-c-hd"); hd.append(el("span",null,when), el("span",null, cur.time ? fmtTime(cur.time) + (cur.end ? " – " + fmtTime(cur.end) : "") : "Journée")); card.appendChild(hd);
+    card.appendChild(el("div","ac2-c-t", evTitle(cur)));
+    if (cur.place) card.appendChild(el("div","ac2-c-s", cur.place));
+    const acts = el("div","ac2-c-a");
+    if (cur.place){ const a = el("a","ac2-b dark"); a.href = "https://maps.apple.com/?q=" + encodeURIComponent(cur.place); a.target = "_blank"; a.rel = "noopener"; a.textContent = "Itinéraire"; acts.appendChild(a); }
+    const o = el("button","ac2-b" + (cur.place ? "" : " dark"),"Détails"); o.type = "button"; o.onclick = () => openEvent(cur); acts.appendChild(o);
+    card.appendChild(acts);
+  } else if (tasks.length){
+    const k = tasks[0], late = k.date < t0;
+    const hd = el("div","ac2-c-hd"); hd.append(el("span",null, late ? "En retard" : "À rendre aujourd’hui"), el("span",null, k.client || "")); card.appendChild(hd);
+    card.appendChild(el("div","ac2-c-t", k.title || "Tâche"));
+    const acts = el("div","ac2-c-a");
+    const d = el("button","ac2-b dark","C’est fait"); d.type = "button"; d.onclick = () => { if (!writable()) return; patch("tasks", k.id, { done: true, doneAt: today() }).then(() => toast("Tâche cochée.")).catch(() => {}); }; acts.appendChild(d);
+    const o = el("button","ac2-b","Ouvrir"); o.type = "button"; o.onclick = () => openTask(k); acts.appendChild(o);
+    card.appendChild(acts);
+  } else {
+    card.classList.add("calm"); card.appendChild(el("div","ac2-c-hd")).appendChild(el("span",null,"Aujourd’hui"));
+    card.appendChild(el("div","ac2-c-t","Journée libre"));
+    const acts = el("div","ac2-c-a"); const n = el("button","ac2-b dark","Nouvelle tâche"); n.type = "button"; n.onclick = () => editTask({}); acts.appendChild(n); card.appendChild(acts);
+  }
+  W.appendChild(card);
+  // Ensuite : la suite de la journée (événements puis tâches), trois lignes au plus
+  const next = [];
+  evs.filter(e => e !== cur && endOf(e) > nowMin).forEach(e => next.push({ who: e.client, label: evTitle(e), when: e.time ? fmtTime(e.time) : "Journée", go: () => openEvent(e) }));
+  tasks.filter(k => !(cur === undefined && k === tasks[0])).forEach(k => next.push({ who: k.client, label: k.title || "Tâche", when: k.date < t0 ? "Retard" : "Aujourd’hui", late: k.date < t0, go: () => openTask(k) }));
+  if (next.length){
+    W.appendChild(el("div","ac2-lab","Ensuite"));
+    const L = el("div","ac2-list");
+    next.slice(0, 3).forEach(x => { const r = el("button","ac2-row"); r.type = "button";
+      const p = el("span","ac2-pill", (x.who || "·").replace(/[^A-Za-zÀ-ÿ0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "·"); if (x.who) p.style.setProperty("--c", colorOf(x.who));
+      r.append(p, el("span","ac2-r-t", x.label), el("span","ac2-r-w" + (x.late ? " late" : ""), x.when)); r.onclick = x.go; L.appendChild(r); });
+    W.appendChild(L);
+  }
+  root.appendChild(W);
+}
+function vAccueilV1(root){
   const me = S.me || "Gabriel", t0 = today(), now = new Date(), hr = now.getHours(), wd = now.getDay(), t1 = addDays(t0, 1);
   const weekend = wd === 0 || wd === 6, evening = hr >= 18;
   const evOf = d => S.d.events.filter(e => e.date === d && e.status !== "Annulé" && e.type !== "Éditorial" && (!(e.who||[]).length || (e.who||[]).includes(me))).sort((a,b) => (a.time||"99").localeCompare(b.time||"99"));

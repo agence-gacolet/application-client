@@ -214,3 +214,29 @@ html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!importan
   html.native-tabs .seg{flex-wrap:nowrap}
   html.native-tabs .seg > button{flex:1 1 0;min-width:0;padding-left:4px;padding-right:4px;white-space:nowrap}
 }
+
+/* Nouvel accueil (01/12/2026) : date en grand dans la typo de l'agence, une carte citron, « Ensuite ». Ancien accueil archivé dans gestion.js (vAccueilV1, ACCUEIL_V1). */
+.ac2{max-width:520px;margin:0 auto;padding:8px 6px 120px}
+.ac2-top{display:flex;justify-content:space-between;align-items:center;padding-top:6px}
+.ac2-brand{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);letter-spacing:.3px}
+.ac2-mark{width:26px;height:26px;border-radius:8px;background:var(--lemon);display:inline-block;-webkit-mask:none}
+.ac2-date{font:400 clamp(64px,19vw,84px)/.86 var(--display);font-style:italic;margin:26px 0 0;letter-spacing:.3px;display:flex;flex-direction:column}
+.ac2-mon{color:var(--lemon)}
+.ac2-say{color:var(--muted);font-size:15px;margin:12px 0 0}
+.ac2-card{margin-top:22px;background:var(--lemon);color:var(--on-lemon);border-radius:22px;padding:18px 18px 16px}
+.ac2-card.calm{background:var(--card);color:inherit;border:1px solid var(--line)}
+.ac2-c-hd{display:flex;justify-content:space-between;font-size:12px;font-weight:600;opacity:.85}
+.ac2-c-t{font:400 34px/1 var(--display);font-style:italic;margin-top:10px}
+.ac2-c-s{font-size:13px;margin-top:6px;opacity:.75}
+.ac2-c-a{display:flex;gap:8px;margin-top:14px}
+.ac2-b{flex:1;border:1.5px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:10px 0;font:600 13px var(--text);text-align:center;text-decoration:none;cursor:pointer}
+.ac2-b.dark{background:var(--on-lemon);color:var(--lemon);border-color:var(--on-lemon)}
+.ac2-card.calm .ac2-b.dark{background:var(--lemon);color:var(--on-lemon);border-color:var(--lemon)}
+.ac2-lab{font-size:12px;color:var(--muted);letter-spacing:.4px;margin:26px 0 6px}
+.ac2-list{display:flex;flex-direction:column}
+.ac2-row{display:flex;align-items:center;gap:12px;padding:11px 0;background:none;border:0;border-bottom:1px solid var(--line);color:inherit;text-align:left;cursor:pointer;font:inherit}
+.ac2-row:last-child{border-bottom:0}
+.ac2-pill{width:30px;height:30px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--c,#666) 22%,transparent);color:var(--c,#aaa)}
+.ac2-r-t{flex:1;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac2-r-w{font-size:13px;color:var(--muted)}
+.ac2-r-w.late{color:#ff8a80}
