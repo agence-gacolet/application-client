@@ -286,3 +286,6 @@ html.native-tabs body{touch-action:manipulation}
 html.native-tabs button,html.native-tabs a,html.native-tabs .chip,html.native-tabs nav,html.native-tabs .seg,html.native-tabs .wa-row,html.native-tabs .ac2-row,html.native-tabs .ac2-card,html.native-tabs img{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html.native-tabs input,html.native-tabs select,html.native-tabs textarea{font-size:16px}
 html.native-tabs button:active,html.native-tabs .ac2-row:active,html.native-tabs a:active{opacity:.6;transition:opacity .05s}
+
+/* Fenêtre ouverte : rien ne défile derrière (01/12/2026) */
+#overlay,.modal{overscroll-behavior:contain}

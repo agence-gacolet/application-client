@@ -134,6 +134,8 @@ const strip = o => { const c = Object.assign({}, o); delete c.id; return c; };
    Chaque conversation, fenêtre, menu ou visionneuse ouverte ajoute une étape à l’historique :
    le geste retour la referme au lieu de quitter la page. */
 const BK_STACK = []; let CONV_L = 0, LAYER_N = 0, LAYER_IGN = 0, LAST_HASH = location.hash;
+/* Fermer une fenêtre revient en arrière dans l'historique : on garde la position de la page telle quelle (sinon elle remontait en haut, 01/12/2026) */
+try { history.scrollRestoration = "manual"; } catch(e){}
 function layerOpen(fn){ const id = ++LAYER_N; BK_STACK.push({ id, fn, h: location.hash }); if (window.GCX_layers) GCX_layers(); try { history.pushState({ gcL: id }, "", location.href); } catch(e){} return id; }
 let BK_PENDING = null, BK_RES = null; // une navigation demandée pendant qu’une étape se referme attend qu’elle soit retirée de l’historique
 function layerClose(id){ const i = BK_STACK.findIndex(L => L.id === id); if (i < 0) return; const L = BK_STACK.splice(i, 1)[0]; if (window.GCX_layers) GCX_layers();
@@ -156,7 +158,7 @@ function openModal(build){ const m = $("#modal"); m.textContent = ""; m.classNam
 /* Téléphone : balayer une fenêtre vers le bas la ferme, comme sur iPhone (01/12/2026). Seulement quand son contenu est tout en haut, pour ne pas gêner le défilement. */
 (function(){ const m = document.getElementById("modal"); if (!m) return; let y0 = null, dy = 0, from = 0;
   m.addEventListener("touchstart", e => { if (!$("#overlay").classList.contains("open") || m.scrollTop > 0 || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { y0 = null; return; } y0 = e.touches[0].clientY; from = Date.now(); dy = 0; }, { passive: true });
-  m.addEventListener("touchmove", e => { if (y0 == null) return; dy = e.touches[0].clientY - y0; if (dy < 0 || m.scrollTop > 0){ dy = 0; m.style.transform = ""; return; } m.style.transition = "none"; m.style.transform = "translateY(" + dy + "px)"; }, { passive: true });
+  m.addEventListener("touchmove", e => { if (y0 == null) return; dy = e.touches[0].clientY - y0; if (dy < 0 || m.scrollTop > 0){ dy = 0; m.style.transform = ""; return; } if (e.cancelable) e.preventDefault(); /* la page derrière ne défile plus avec le doigt */ m.style.transition = "none"; m.style.transform = "translateY(" + dy + "px)"; }, { passive: false });
   m.addEventListener("touchend", () => { if (y0 == null) return; y0 = null; m.style.transition = "transform .2s ease-out";
     const fast = dy > 60 && Date.now() - from < 250;
     if (dy > 120 || fast){ m.style.transform = "translateY(100%)"; setTimeout(() => { m.style.transform = ""; m.style.transition = ""; const c = m.querySelector(".actions .btn:not(.lemon):not(.danger)"); if (c && /Annuler|Fermer/.test(c.textContent)) c.click(); else closeModal(); }, 180); }
@@ -426,12 +428,11 @@ const clientNames = () => clientsAll().map(c => c.name);
 function openEvent(e, occ){
   const d = occ || e.date, rec = e.repeat && e.repeat !== "none", me = S.me || "", rs = e.rsvp || {};
   const quick = [["Passer en Fait", () => patch("events", e.id, {status:"Fait"}).then(closeModal)],["Passer en Annulé", () => patch("events", e.id, {status:"Annulé"}).then(closeModal)]];
-  // Invités : chacun répond (oui ou non), visible par toute l'équipe
-  if ((e.who || []).includes(me)) quick.unshift(["Je viens" + (rs[me] === "oui" ? " ✓" : ""), () => patch("events", e.id, { rsvp: Object.assign({}, rs, { [me]: "oui" }) }).then(closeModal)], ["Je ne viens pas" + (rs[me] === "non" ? " ✓" : ""), () => patch("events", e.id, { rsvp: Object.assign({}, rs, { [me]: "non" }) }).then(closeModal)]);
+  // Plus de « Je viens / Je ne viens pas » (retiré à la demande de Matis, 01/12/2026) : les invités sont simplement listés
   const deletes = rec ? [["Supprimer ce jour", () => patch("events", e.id, { skip: [...new Set((e.skip || []).concat(d))] })], ["Supprimer la série", () => remove("events", e.id)]] : [["Supprimer", () => remove("events", e.id)]];
   const when = fmtDL(d) + " " + (d || "").slice(0, 4) + (e.time ? ", " + fmtTime(e.time) + (e.end ? " – " + fmtTime(e.end) : "") : "") + (isISO(e.endDate) && e.endDate > e.date ? ", jusqu’au " + fmtDL(e.endDate) : "");
   const rem = { "10":"10 min avant", "30":"30 min avant", "60":"1 h avant", "1440":"La veille" }[String(e.reminder || "")] || "";
-  const answers = (e.who || []).map(n => n + " : " + (rs[n] === "oui" ? "vient" : rs[n] === "non" ? "ne vient pas" : "pas encore répondu")).join(", ");
+  const answers = (e.who || []).join(", ");
   openFacts({ title: e.title || e.type, client: e.client,
     facts: [["Date", when],["Répétition", rec ? REPEAT_L[e.repeat] + (isISO(e.until) ? " jusqu’au " + fmtDL(e.until) : "") : ""],["Type", e.type],["Invités", answers],["Rappel", rem],["Statut", e.status||"Prévu"],["Lieu", e.place],["Note", e.note],["Fichiers", filesList(e.files)]],
     quick, deletes,
