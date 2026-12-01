@@ -589,7 +589,7 @@ function vMessagerie(root){
   /* Liste */
   const side = el("nav","wa-list");
   const top = el("div","wa-top"); const tl = el("div","wa-tl"); tl.appendChild(el("h1",null,"Messagerie"));
-  const sg = segm([["main","Principal"],["shoot","Tournage"]], S.mmode, v => { S.mmode = v; S.mch = "grp"; S.conv = false; render(); });
+  const sg = segm([["main","Agence Gacolet"],["shoot","Tournages"]], S.mmode, v => { S.mmode = v; S.mch = "grp"; S.conv = false; render(); });
   [...sg.querySelectorAll("button")].forEach((b, i) => { const n = i ? unreadIn("tg:cg:" + id) : unreadIn("cg:" + id) + team.reduce((a, t) => a + unreadIn("cdm:" + id + "|" + t.name), 0); if (n) b.appendChild(el("span","cnt",String(n))); });
   /* Message privé : uniquement sur demande, avec le bouton + */
   if (S.mmode === "main" && team.length){ const plus = el("button","wa-new"); plus.type = "button"; plus.setAttribute("aria-label","Nouveau message privé"); plus.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
@@ -606,7 +606,7 @@ function vMessagerie(root){
     tx.append(t1, t2); b.append(av, tx); b.onclick = () => { S.mch = kind; S.conv = true; render(); }; side.appendChild(b);
   };
   side.appendChild(el("span","wa-lab", S.mmode === "shoot" ? "Tournages" : "Groupe"));
-  row("grp", S.mmode === "shoot" ? "Tournages avec l’agence" : "Agence Gacolet", S.mmode === "shoot" ? "Dates, lieux, préparation des tournages" : "Toute l’équipe", avatarEl("Agence Gacolet", 44, { logo: true }));
+  row("grp", S.mmode === "shoot" ? "Tournages" : "Agence Gacolet", S.mmode === "shoot" ? "Dates, lieux, préparation des tournages" : "Toute l’équipe", avatarEl("Agence Gacolet", 44, { logo: true }));
   const privs = S.mmode === "main" ? team.filter(t => lastOf(chKey("dm:" + t.name)) || S.mch === "dm:" + t.name) : [];
   if (privs.length){ side.appendChild(el("span","wa-lab","Privé")); privs.forEach(t => row("dm:" + t.name, t.name, t.poste || "Message privé", avatarEl(t.name, 44))); }
   /* Conversation */
@@ -615,7 +615,7 @@ function vMessagerie(root){
   const back = el("button","wa-back"); back.type = "button"; back.setAttribute("aria-label","Retour aux conversations"); back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>'; back.onclick = () => { S.conv = false; render(); };
   const ht = el("div","wa-htx"); const isDm = S.mch !== "grp", other = isDm ? S.mch.slice(3) : "";
   const tm = team.find(t => t.name === other);
-  ht.append(el("b",null, isDm ? other : S.mmode === "shoot" ? "Tournages avec l’agence" : "Agence Gacolet"), el("small",null, isDm ? (tm && tm.poste ? tm.poste + ", " : "") + "conversation privée" : (S.mmode === "shoot" ? "Organisation des tournages avec " : "Votre groupe avec ") + grpTeam().join(", ")));
+  ht.append(el("b",null, isDm ? other : S.mmode === "shoot" ? "Tournages" : "Agence Gacolet"), el("small",null, isDm ? (tm && tm.poste ? tm.poste + ", " : "") + "conversation privée" : (S.mmode === "shoot" ? "Organisation des tournages avec " : "Votre groupe avec ") + grpTeam().join(", ")));
   hd.append(back, isDm ? avatarEl(other, 40) : avatarEl("Agence Gacolet", 40, { logo: true }), ht); main.appendChild(hd);
   const OLDL = document.getElementById("chat-list"), stay = OLDL && OLDL.dataset.ch === String(ch) && OLDL.scrollHeight - OLDL.scrollTop - OLDL.clientHeight > 80 ? OLDL.scrollTop : -1;
   const list = el("div","wa-msgs"); list.id = "chat-list"; list.dataset.ch = String(ch);

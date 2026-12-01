@@ -2495,7 +2495,7 @@ function agAgence(root, m){
 }
 
 /* ---------- Messagerie ---------- */
-const CHANNELS = [["general","Général"]];
+const CHANNELS = [["general","Équipe Gacolet"]];   /* nomenclature validée par Matis le 01/12/2026 */
 const MSG_ROLE = {Gabriel:["main","shoot"], Clara:["main"], Matis:["shoot"]};
 function dmKey(a, b){ return "dm:" + [a, b].sort().join("|"); }
 function dmOther(k){ const me = S.me || "Gabriel"; return String(k).slice(3).split("|").find(n => n !== me) || me; }
@@ -3229,13 +3229,16 @@ function vMessagerie(root){
     b.onclick = () => { if (mode === "shoot") S.ui.msgShoot = k; else S.ui.msgCh = k; S.ui[seenKey(k)] = lastSeenAt(k); S.ui.waConv = true; remember(); render(); };
     side.appendChild(b); return b;
   };
-  // Deux rubriques, comme WhatsApp : « Groupe » (équipe et groupes clients dont on est membre) et « Privé » (conversations à deux)
+  // Nomenclature validée par Matis (01/12/2026) : « Équipe » (Équipe Gacolet et privés de l'équipe), « Clients » (groupe principal, « · Tournage », privés clients), « Archivées » (clients archivés)
   const recent = (x, y) => ((lastOf[y] || {}).at || "").localeCompare((lastOf[x] || {}).at || "");
-  side.appendChild(el("span","wa-lab","Groupe")); if (mode !== "shoot") CHANNELS.forEach(([k,l]) => row(pre+k, l));   // onglet Tournage : pas de groupe d'équipe (inutile)
-  const grp = cgChannels().filter(k => cgIn(k, mode) && !cgHidden(k, mode)).map(k => [pre + k, chName(k)]);
-  grp.sort((x, y) => recent(x[0], y[0]) || x[1].localeCompare(y[1], "fr")).forEach(([k, l]) => { const b = row(k, l); if (k === ch) b.setAttribute("aria-pressed","true"); });
-  const prv = mode !== "shoot" ? dmChannels().map(k => [k, dmOther(k)]).concat(cdmChannels().map(k => [k, cdmClient(k) + " (privé)"])) : [];
-  if (prv.length){ side.appendChild(el("span","wa-lab","Privé")); prv.sort((x, y) => recent(x[0], y[0])).forEach(([k, l]) => row(k, l)); }
+  const archived = k => { const n = String(k).startsWith("cdm:") ? cdmClient(k) : ((cgOf(String(k).replace(/^tg:/, "")) || {}).name || ""); return !!n && (S.d.clients || []).some(c => c.archived && norm(c.name).trim() === norm(n).trim()); };
+  const pose = list => list.sort((x, y) => recent(x[0], y[0]) || x[1].localeCompare(y[1], "fr")).forEach(([k, l]) => { const b = row(k, l); if (k === ch) b.setAttribute("aria-pressed","true"); });
+  if (mode !== "shoot"){ side.appendChild(el("span","wa-lab","Équipe")); CHANNELS.forEach(([k,l]) => row(pre+k, l)); pose(dmChannels().map(k => [k, dmOther(k)])); }   // onglet Tournage : pas de groupe d'équipe (inutile)
+  const cli = cgChannels().filter(k => cgIn(k, mode) && !cgHidden(k, mode)).map(k => [pre + k, chName(k) + (mode === "shoot" ? " · Tournage" : "")])
+    .concat(mode !== "shoot" ? cdmChannels().map(k => [k, cdmClient(k) + " (privé)"]) : []);
+  const actifs = cli.filter(([k]) => !archived(k)), arch = cli.filter(([k]) => archived(k));
+  if (actifs.length){ side.appendChild(el("span","wa-lab","Clients")); pose(actifs); }
+  if (arch.length){ side.appendChild(el("span","wa-lab","Archivées")); pose(arch); }
 
   /* Conversation */
   const main = el("section","wa-conv");
