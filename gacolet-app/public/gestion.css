@@ -2511,3 +2511,6 @@ button.es-stat:hover{border-color:var(--es2)}
   .es-ev{font-size:0;width:10px;height:10px;padding:0;border-radius:50%;border-left-width:0;background:var(--w1)}
   .es-ev.ce{background:var(--w2)}
 }
+
+/* Précision des feuilles de tournage : plusieurs lignes, s'agrandit avec le texte (01/12/2026) */
+.tg-prec{width:100%;min-height:56px;resize:vertical;overflow:hidden;line-height:1.5;font:inherit;white-space:pre-wrap}

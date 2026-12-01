@@ -3759,7 +3759,10 @@ function tgEdit(s0){
         tools.append(b1, b2, bx); hd.appendChild(tools); c.appendChild(hd);
         const it = input(v.title, "text", key === "photos" ? "Ex. Portrait de l’équipe devant la façade" : v.kind === "muet" ? "Ex. ÉDIT chantier" : "Ex. Présentation de l’entreprise");
         it.oninput = () => v.title = it.value; c.appendChild(field("Titre", it));
-        const il = input(v.line, "text", "Une ligne courte (facultatif)"); il.oninput = () => v.line = il.value; c.appendChild(field("Précision", il));
+        // Précision sur plusieurs lignes, qui s'agrandit avec le texte (Matis, 01/12/2026)
+        const il = el("textarea","tg-prec"); il.rows = 2; il.value = v.line || ""; il.dataset.enterOwn = "1";   // Entrée = retour à la ligne, pas Enregistrer il.placeholder = "Explications pour le tournage (facultatif), retours à la ligne gardés";
+        const grow = () => { il.style.height = "auto"; il.style.height = il.scrollHeight + 2 + "px"; };
+        il.oninput = () => { v.line = il.value; grow(); }; requestAnimationFrame(grow); setTimeout(grow, 60); c.appendChild(field("Précision", il));
         {
           const ta = el("textarea"); ta.rows = 2; ta.value = v.links || ""; ta.placeholder = "Liens d’exemple (Instagram, TikTok, YouTube…), un par ligne"; ta.oninput = () => v.links = ta.value; c.appendChild(field("Liens d’exemple", ta));
           const ff = filesField(v.files || [], "tg-f-" + v.id); v._ff = ff; const fl = el("div","form-who"); fl.append(el("div","flabel", key === "photos" ? "Photos d’exemple" : "Vidéos ou images d’exemple"), ff); c.appendChild(fl);
@@ -3915,7 +3918,7 @@ function ideaToItem(i){
   const first = i.title || lines[0] || (i.link ? "Vidéo d’exemple" : "Idée");
   const links = [i.link, i.links].concat(t.match(/https?:\/\/\S+/g) || []).filter(Boolean).join("\n").split("\n").filter((x, k, a) => x && a.indexOf(x) === k).join("\n");
   return { id: tgId(), kind: ["parle","muet","photo"].includes(i.tgKind) ? i.tgKind : "parle", title: first.length > 90 ? first.slice(0, 87) + "…" : first,
-    line: i.title ? (i.line || "") : lines.slice(1).join(" ").slice(0, 200), links, files: i.files || [], status: "", fromIdea: i.id };
+    line: i.title ? (i.line || "") : lines.slice(1).join("\n").slice(0, 2000), links, files: i.files || [], status: "", fromIdea: i.id };
 }
 const ideaLabel = i => (i.title || String(i.text || "").split("\n")[0] || (i.link ? "Vidéo d’exemple" : "Idée")).slice(0, 110);
 /* Feuilles : chaque idée reprise est marquée « prévue » ; une idée retirée de la feuille redevient libre */
@@ -4034,7 +4037,7 @@ body{margin:0;font:400 11pt/1.4 Inter,system-ui,sans-serif;color:#1D1D1B;backgro
 h2{font:400 19pt/1 "Bebas Neue";margin:6mm 0 2mm;padding-bottom:1.5mm;border-bottom:2px solid #C6FF33;letter-spacing:.4px}
 .it{display:flex;gap:4mm;padding:2mm 0;border-bottom:1px solid #E6E6E1;break-inside:avoid}
 .no{font:400 20pt/1 "Bebas Neue";min-width:10mm;color:#1D1D1B}
-.ti{font-weight:650;font-size:11.5pt}.ln{color:#4A4A46;font-size:10pt}.lk{color:#6B6B66;font-size:8.5pt;word-break:break-all;margin-top:.5mm}
+.ti{font-weight:650;font-size:11.5pt}.ln{color:#4A4A46;font-size:10pt;white-space:pre-wrap}.lk{color:#6B6B66;font-size:8.5pt;word-break:break-all;margin-top:.5mm}
 .box{margin-top:6mm;background:#1D1D1B;color:#F4F4F2;border-radius:3mm;padding:4mm 6mm;break-inside:avoid}.box b{color:#C6FF33;font:400 14pt/1 "Bebas Neue";letter-spacing:.4px;display:block;margin-bottom:1.5mm}
 .box div{font-size:10pt;padding:.6mm 0}
 h2{break-after:avoid}.hd,.info{break-inside:avoid}
