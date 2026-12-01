@@ -205,3 +205,12 @@ html.native-tabs #mtabs{visibility:hidden!important;pointer-events:none!importan
   html.native-tabs .card,html.native-tabs .tw{margin-bottom:14px}
   html.native-tabs .modal .form{gap:14px}
 }
+
+/* Appli iPhone, agenda façon Google Agenda (01/12/2026) : plus de zone qui défile dans la page (le doigt faisait défiler la grille au lieu de la page),
+   la page entière défile et la ligne des jours reste en haut ; commandes sur une seule ligne */
+@media (max-width:640px){
+  html.native-tabs .wk2.wk-narrow .wk-body{max-height:none;overflow:visible}
+  html.native-tabs .wk2.wk-narrow .wk-head{position:sticky;top:0;z-index:6;background:var(--card,#141413)}
+  html.native-tabs .seg{flex-wrap:nowrap}
+  html.native-tabs .seg > button{flex:1 1 0;min-width:0;padding-left:4px;padding-right:4px;white-space:nowrap}
+}

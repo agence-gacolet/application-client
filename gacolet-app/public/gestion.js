@@ -134,9 +134,9 @@ const strip = o => { const c = Object.assign({}, o); delete c.id; return c; };
    Chaque conversation, fenêtre, menu ou visionneuse ouverte ajoute une étape à l’historique :
    le geste retour la referme au lieu de quitter la page. */
 const BK_STACK = []; let CONV_L = 0, LAYER_N = 0, LAYER_IGN = 0, LAST_HASH = location.hash;
-function layerOpen(fn){ const id = ++LAYER_N; BK_STACK.push({ id, fn, h: location.hash }); try { history.pushState({ gcL: id }, "", location.href); } catch(e){} return id; }
+function layerOpen(fn){ const id = ++LAYER_N; BK_STACK.push({ id, fn, h: location.hash }); if (window.GCX_layers) GCX_layers(); try { history.pushState({ gcL: id }, "", location.href); } catch(e){} return id; }
 let BK_PENDING = null, BK_RES = null; // une navigation demandée pendant qu’une étape se referme attend qu’elle soit retirée de l’historique
-function layerClose(id){ const i = BK_STACK.findIndex(L => L.id === id); if (i < 0) return; const L = BK_STACK.splice(i, 1)[0];
+function layerClose(id){ const i = BK_STACK.findIndex(L => L.id === id); if (i < 0) return; const L = BK_STACK.splice(i, 1)[0]; if (window.GCX_layers) GCX_layers();
   if (!BK_PENDING) BK_PENDING = new Promise(r => { BK_RES = r; });
   setTimeout(() => { if (location.hash === L.h && history.state && history.state.gcL === id){ LAYER_IGN++; history.back(); setTimeout(bkDone, 400); } else bkDone(); }, 0); }
 function bkDone(){ if (BK_RES){ const r = BK_RES; BK_RES = null; BK_PENDING = null; r(); } }
@@ -4406,7 +4406,7 @@ function openMore(){
   const wrap = el("div","dr-wrap"), pan = el("aside","dr"); pan.setAttribute("role","dialog"); pan.setAttribute("aria-label","Menu"); wrap.appendChild(pan);
   const sy = window.scrollY, B = document.body; B.style.position = "fixed"; B.style.top = (-sy) + "px"; B.style.left = "0"; B.style.right = "0"; B.classList.add("dr-lock"); // la page derrière ne défile plus
   const unlock = () => { B.style.position = B.style.top = B.style.left = B.style.right = ""; B.classList.remove("dr-lock"); window.scrollTo(0, sy); };
-  let LID = 0, shut = false; const close = () => { if (shut) return; shut = true; wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 260); unlock(); document.removeEventListener("keydown", esc); layerClose(LID); };
+  let LID = 0, shut = false; const close = () => { if (shut) return; shut = true; wrap.classList.remove("open"); wrap.classList.add("closing"); if (window.GCX_layers) GCX_layers(); setTimeout(() => wrap.remove(), 260); unlock(); document.removeEventListener("keydown", esc); layerClose(LID); };
   const esc = e => { if (e.key === "Escape") close(); }; document.addEventListener("keydown", esc); LID = layerOpen(close);
   wrap.onclick = e => { if (e.target === wrap) close(); };
   const top = el("div","dr-top"); const av = avatarEl(me, 64); top.appendChild(av);
@@ -5276,8 +5276,9 @@ render();
 /* Agenda : raccourcis clavier comme Google Agenda (J jour, S ou W semaine, M mois, L liste, T aujourd'hui, flèches ou N/P et J/K pour avancer et reculer, C créer) */
 /* Retour de l'écran natif de conversation (appli iPhone) : la liste se met à jour (lus, derniers messages) */
 /* Appli iPhone : la barre d'onglets native s'efface quand un menu ou une fenêtre de la page est ouvert (menu Plus, fiches, formulaires) */
-{ let lastL = null; setInterval(() => { const C = window.Capacitor; if (!(C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise)) return;
-    const n = BK_STACK.length > 0 || !!document.querySelector(".dr-wrap"); if (n !== lastL){ lastL = n; try { C.nativePromise("GacoletChat", "tabsHidden", { hidden: n }).catch(() => {}); } catch(e){} } }, 250); }
+{ let lastL = null; const chk = () => { const C = window.Capacitor; if (!(C && C.isNativePlatform && C.isNativePlatform() && C.nativePromise)) return;
+    const n = BK_STACK.length > 0 || !!document.querySelector(".dr-wrap:not(.closing)"); if (n !== lastL){ lastL = n; try { C.nativePromise("GacoletChat", "tabsHidden", { hidden: n }).catch(() => {}); } catch(e){} } };
+  window.GCX_layers = () => Promise.resolve().then(chk); setInterval(chk, 400); }
 window.GCX_tab = k => { try { if (k === "plus") openMore(); else go(k); } catch(e){} };
 window.GCX_native = (what, ch) => { try { if (ch) S.ui[seenKey(ch)] = lastSeenAt(ch); remember(); GC.sync && GC.sync(); render(); } catch(e){} };
 /* Accès pour les rubriques chargées à part (refs.js, 29/11/2026) */
