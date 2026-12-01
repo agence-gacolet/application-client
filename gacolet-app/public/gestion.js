@@ -2534,12 +2534,11 @@ function cgMembersBox(k, mode){ const g = cgOf(String(k).replace(/^tg:/, "")); i
 /* Les conversations d’un client : [type, canal, libellé] */
 function cliChans(name, mode, pre){ const n = norm(name), out = [], g = (S.cgroups || []).find(x => norm(x.name) === n);
   if (g && cgIn(g.ch, mode)) out.push(["cli", pre + g.ch, "Avec le client"]);
-  out.push(["int", pre + "c:" + (clientNames().find(x => norm(x) === n) || name), "Entre nous"]);
   if (mode !== "shoot") cdmChannels().filter(k => norm(cdmClient(k)) === n).forEach(k => out.push(["prv", k, "Privé"]));
   return out; }
 async function loadCgroups(){ try { const r = await GC.api("GET","/api/g-cgroups"); S.cgroups = r.groups || []; renderSoon(); } catch(e){} }
 const cliShown = () => { const acc = new Set((S.cgroups || []).map(g => norm(g.name))); return clientNames().filter(n => n !== AGENCE && (acc.has(norm(n)) || (S.d.messages || []).some(m => m.ch === "c:" + n || m.ch === "tg:c:" + n))); };
-function msgChannels(mode){ const pre = mode === "shoot" ? "tg:" : ""; return (mode === "shoot" ? [] : CHANNELS.map(c => c[0])).concat(mode === "shoot" ? [] : dmChannels()).concat(mode === "shoot" ? cgChannels().filter(k => cgIn(k, "shoot") && !cgHidden(k, "shoot")).map(k => "tg:" + k) : cgChannels().filter(k => cgIn(k, "main") && !cgHidden(k, "main")).concat(cdmChannels())).concat(cliShown().map(n => pre + "c:" + n)); }
+function msgChannels(mode){ const pre = mode === "shoot" ? "tg:" : ""; return (mode === "shoot" ? [] : CHANNELS.map(c => c[0])).concat(mode === "shoot" ? [] : dmChannels()).concat(mode === "shoot" ? cgChannels().filter(k => cgIn(k, "shoot") && !cgHidden(k, "shoot")).map(k => "tg:" + k) : cgChannels().filter(k => cgIn(k, "main") && !cgHidden(k, "main")).concat(cdmChannels())); } /* Plus de conversations internes « Entre nous » par client (Matis, 01/12/2026 : inutiles) */
 function lastSeenAt(k){ let t = new Date().toISOString(); (S.d.messages || []).forEach(m => { if (m.ch === k && (m.at || "") > t) t = m.at; }); return t; }
 function seenKey(k){ return "seen_" + (S.me || "Gabriel") + "_" + k; }
 function unreadIn(k){ const me = S.me || "Gabriel", a = S.ui[seenKey(k)] || "", b = ((window.GC_LIVE || {}).mine || {})[k] || "", s = a > b ? a : b; return S.d.messages.filter(m => m.ch === k && m.who !== me && (m.at || "") > s).length; }
@@ -3234,8 +3233,6 @@ function vMessagerie(root){
   const recent = (x, y) => ((lastOf[y] || {}).at || "").localeCompare((lastOf[x] || {}).at || "");
   side.appendChild(el("span","wa-lab","Groupe")); if (mode !== "shoot") CHANNELS.forEach(([k,l]) => row(pre+k, l));   // onglet Tournage : pas de groupe d'équipe (inutile)
   const grp = cgChannels().filter(k => cgIn(k, mode) && !cgHidden(k, mode)).map(k => [pre + k, chName(k)]);
-  // Anciennes conversations internes d'un client (« Entre nous ») : seulement si elles contiennent des messages
-  cliShown().forEach(n => { const k = pre + "c:" + n; if (lastOf[k]) grp.push([k, n + " (équipe)"]); });
   grp.sort((x, y) => recent(x[0], y[0]) || x[1].localeCompare(y[1], "fr")).forEach(([k, l]) => { const b = row(k, l); if (k === ch) b.setAttribute("aria-pressed","true"); });
   const prv = mode !== "shoot" ? dmChannels().map(k => [k, dmOther(k)]).concat(cdmChannels().map(k => [k, cdmClient(k) + " (privé)"])) : [];
   if (prv.length){ side.appendChild(el("span","wa-lab","Privé")); prv.sort((x, y) => recent(x[0], y[0])).forEach(([k, l]) => row(k, l)); }
