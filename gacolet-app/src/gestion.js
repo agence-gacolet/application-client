@@ -295,6 +295,20 @@ module.exports = function (app, { db, wrap, root }) {
     res.json({ ok: true, key: makeToken(Object.assign({}, u, { pv })) });
   }));
 
+  // Suppression de son compte depuis l'appli (exigée par Apple) : connexion fermée partout, coordonnées et photo effacées.
+  // Le prénom reste sur les messages et le travail déjà faits pour l'agence ; le siège peut être rouvert par un propriétaire.
+  app.post("/api/g-me/supprimer", auth, wrap(async (req, res) => {
+    if (req.user.secours) return res.status(400).json({ error: "Connecte-toi avec ton compte pour le supprimer." });
+    const u = await db.one("SELECT * FROM gusers WHERE id = ?", [req.user.id]);
+    if (!u || !checkPw(String((req.body && req.body.password) || ""), u.pass)) return res.status(400).json({ error: "Mot de passe incorrect." });
+    if (u.role === "owner" && !(await db.all("SELECT id FROM gusers WHERE role = 'owner' AND disabled = 0 AND id <> ?", [u.id])).length)
+      return res.status(400).json({ error: "Tu es le dernier compte avec l’accès complet : donne d’abord l’accès complet à quelqu’un d’autre." });
+    await db.run("UPDATE gusers SET disabled = 1, pass = '', pv = ?, info = ?, username = ? WHERE id = ?",
+      [Number(u.pv) + 1, JSON.stringify({ supprime: stamp() }), ("supprime-" + u.id).toLowerCase().slice(0, 40), u.id]);
+    RESET.delete(u.id);
+    res.json({ ok: true });
+  }));
+
   // ---------- Sièges (propriétaires) ----------
   const cleanName = s => String(s || "").trim().replace(/\s+/g, " ").slice(0, 60);
   const cleanUser = s => String(s || "").trim().toLowerCase();
