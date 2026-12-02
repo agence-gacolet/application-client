@@ -2550,3 +2550,10 @@ button.es-stat:hover{border-color:var(--es2)}
 .tg-pick-i:hover,.tg-pick-i:focus-visible{border-color:var(--ink-2)}
 .fi-side .fi-st{justify-self:start}
 .tg-pick-c .actions{position:sticky;bottom:-16px;background:var(--paper);padding:10px 0 2px;margin:0}
+/* Accord avant l'envoi à Claude */
+.cl-acc{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:rgba(0,0,0,.6);padding:16px}
+.cl-acc-c{width:min(520px,100%);max-height:90vh;overflow:auto;background:var(--paper);border:1px solid var(--line-2);border-radius:14px;padding:20px;display:grid;gap:10px}
+.cl-acc-c h3{margin:0}
+.cl-acc-c ul{margin:0;padding-left:20px;display:grid;gap:4px}
+.cl-acc-c a{color:var(--lemon,#C6FF33);font-weight:600}
+.cl-acc-c .actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}

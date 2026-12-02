@@ -1932,7 +1932,7 @@ function prodDrop(clients, host, opts){ opts = opts || {};
       const del = btn("Supprimer","sm rmb", async () => { del.disabled = true; try { if (await pdDelete(client, it)) draw(); else del.disabled = false; } catch(e){ toast(e.message); del.disabled = false; } });
       del.title = "Effacer ce fichier du dépôt et du serveur"; const bb = el("div","pd-bb"); bb.append(del); meta.appendChild(bb); top.appendChild(meta); const L = el("div","pd-l"), Rr = el("div","pd-r"); c.append(L, Rr); L.appendChild(top);
       const gb = btn(it.props ? "Autres propositions" : "Proposer des descriptions","sm lemon", async () => { if (!it.url){ toast("Attends la fin de l’envoi du fichier."); return; } gb.disabled = true; gb.textContent = "Claude regarde la vidéo…";
-        try { const r = await GC.api("POST","/api/g-prod/describe", { client, url: it.url, file: it.name, kind: it.kind });
+        try { const r = await pdDecrire({ client, url: it.url, file: it.name, kind: it.kind });
           if (r.queued){ it.wait = r.queued; PD.save(); draw(); pdPoll(); return; }
           it.props = r.propositions; if (!it.text && it.props[0]) it.text = it.props[0]; draw(); } catch(e){ toast(e.message); gb.disabled = false; gb.textContent = "Proposer des descriptions"; } });
       if (it.wait){ gb.disabled = true; gb.textContent = it.kind === "video" ? "Claude écoute la vidéo et écrit les descriptions (2 à 4 min)…" : "Claude regarde le visuel et écrit les descriptions (2 à 4 min)…"; }
@@ -1958,7 +1958,7 @@ function prodDrop(clients, host, opts){ opts = opts || {};
     sel.onchange = () => { client = sel.value; if (!client) return; const z = sel.querySelector("option[value='']"); if (z) z.remove(); S.ui.prodC = client; remember(); items = PD.list(client); next = {}; defDraw(); loadNext(); slots(); draw(); }; l.appendChild(sel); f.appendChild(l);
     const dz = el("label","pd-drop"); dz.innerHTML = "<b>Choisir ou glisser les vidéos et visuels</b><span>MP4, MOV, JPG, PNG</span>"; const fi = el("input"); fi.type = "file"; fi.multiple = true; fi.accept = "video/*,image/*"; fi.hidden = true; dz.appendChild(fi);
     const add = files => { if (!client){ toast("Choisis d’abord le client."); sel.focus(); return; } const cl = client; [...files].forEach(file => { const it = { id: PD.newId(), client: cl, name: file.name, kind: /^video\//.test(file.type) ? "video" : "image", busy: true, up: true, upDev: PD.dev, upAt: Date.now(), url: "", text: "" }; items.push(it); PD.save();
-      const send = n => S.assets.upload(file, f => { const pc = Math.floor(f * 100); if (pc !== it.pct){ it.pct = pc; it.upAt = Date.now(); PD.save(); const z = document.querySelectorAll("[data-pd-pct]"); z.forEach(x => { if (x.dataset.pdPct === it.id) x.textContent = "Envoi du fichier… " + pc + " %"; }); } }).then(r => { it.url = r.url; it.busy = false; it.up = false; it.err = ""; PD.save(); if (!(PD.redraw && PD.redraw())) { it.asked = true; GC.api("POST","/api/g-prod/describe", { client: cl, url: it.url, file: it.name, kind: it.kind }).then(q => { if (q.queued){ it.wait = q.queued; PD.save(); pdPoll(); } }).catch(() => { it.asked = false; }); } }).catch(e => { if (n < 4) return new Promise(ok => setTimeout(ok, 5000 * (n + 1))).then(() => send(n + 1)); it.busy = false; it.up = false; it.err = e.message || "Envoi interrompu"; PD.save(); toast(file.name + " : envoi interrompu, redépose ce fichier."); draw(); }); send(0); }); draw(); slots(); };
+      const send = n => S.assets.upload(file, f => { const pc = Math.floor(f * 100); if (pc !== it.pct){ it.pct = pc; it.upAt = Date.now(); PD.save(); const z = document.querySelectorAll("[data-pd-pct]"); z.forEach(x => { if (x.dataset.pdPct === it.id) x.textContent = "Envoi du fichier… " + pc + " %"; }); } }).then(r => { it.url = r.url; it.busy = false; it.up = false; it.err = ""; PD.save(); if (!(PD.redraw && PD.redraw())) { it.asked = true; pdDecrire({ client: cl, url: it.url, file: it.name, kind: it.kind }).then(q => { if (q.queued){ it.wait = q.queued; PD.save(); pdPoll(); } }).catch(e => { it.asked = !!(e && e.refus); }); } }).catch(e => { if (n < 4) return new Promise(ok => setTimeout(ok, 5000 * (n + 1))).then(() => send(n + 1)); it.busy = false; it.up = false; it.err = e.message || "Envoi interrompu"; PD.save(); toast(file.name + " : envoi interrompu, redépose ce fichier."); draw(); }); send(0); }); draw(); slots(); };
     fi.onchange = () => add(fi.files); dz.ondragover = e => { e.preventDefault(); dz.classList.add("on"); }; dz.ondragleave = () => dz.classList.remove("on"); dz.ondrop = e => { e.preventDefault(); dz.classList.remove("on"); add(e.dataTransfer.files); };
     f.appendChild(dz);
     const ml = el("div","form-who"); ml.appendChild(el("div","flabel","Envoi dans Metricool"));
@@ -2062,6 +2062,26 @@ function pubRecap(r, mk, ok){
 /* Publications : chaque client face à ce qui est prévu au mois (statiques et vidéos Paul Audio), lu en direct dans Metricool */
 let pubAt = {}; function loadPubs(mk, force){ if (!force && Date.now() - (pubAt[mk] || 0) < 3 * 60000) return; pubAt[mk] = Date.now();
   GC.api("GET", "/api/g-pubs?month=" + mk + (force ? "&fresh=1" : "")).then(r => { S.pubs = Object.assign({}, S.pubs, { [mk]: r }); renderSoon(); }).catch(() => {}); }
+/* Accord avant tout envoi à Claude (Anthropic) : transcription ou visuel + fiche du client (Apple 5.1.2(i), RGPD). Une fois par personne et par appareil ; modifiable dans Paramètres > Mon compte */
+const claudeCle = () => "accordClaude-" + (S.me || "");
+const claudeEtat = () => { try { const v = localStorage.getItem(claudeCle()); return v === "1" ? true : v === "0" ? false : null; } catch(e){ return null; } };
+const claudeFixer = ok => { try { localStorage.setItem(claudeCle(), ok ? "1" : "0"); } catch(e){} };
+let CLAUDE_Q = null;
+function claudeAccord(){
+  const e = claudeEtat(); if (e !== null) return Promise.resolve(e);
+  if (CLAUDE_Q) return CLAUDE_Q;
+  return CLAUDE_Q = new Promise(ok => { const w = el("div","cl-acc"), c = el("div","cl-acc-c"); w.setAttribute("role","dialog"); w.setAttribute("aria-modal","true"); w.appendChild(c);
+    const fin = v => { w.remove(); CLAUDE_Q = null; if (v !== null) claudeFixer(v); ok(!!v); };
+    c.append(el("h3", null, "Descriptions par Claude"), el("p", null, "Pour te proposer trois descriptions, l’appli envoie à Claude, l’intelligence artificielle de la société Anthropic (États-Unis) :"));
+    const ul = el("ul"); ["la transcription de la vidéo (ce qui y est dit), ou le visuel déposé ;","la fiche du client : formule, réseaux, points à retenir, extrait de sa stratégie."].forEach(t => ul.appendChild(el("li", null, t))); c.appendChild(ul);
+    c.appendChild(el("p","muted","Rien n’est envoyé sans ton accord. Si tu refuses, tu écris les descriptions toi-même. Tu peux changer d’avis dans Paramètres > Mon compte."));
+    const a = el("a", null, "Lire la page de confidentialité"); a.href = "/confidentialite"; a.target = "_blank"; a.rel = "noopener"; c.appendChild(a);
+    const act = el("div","actions"); act.append(btn("Non, j’écris moi-même","", () => fin(false)), btn("J’accepte l’envoi à Claude","lemon", () => fin(true))); c.appendChild(act);
+    w.onclick = ev => { if (ev.target === w) fin(null); }; document.body.appendChild(w); }); }
+async function pdDecrire(body){
+  if (!(await claudeAccord())) throw Object.assign(new Error("Sans ton accord pour Claude, écris la description toi-même (Paramètres > Mon compte pour changer d’avis)."), { refus: true });
+  return GC.api("POST","/api/g-prod/describe", body);
+}
 /* Fiches proposées dans le Dépôt : celles du client pas encore programmées ni publiées, celles avec un rush d'abord */
 function pdFiches(client, it){ return (S.d.idees || []).filter(f => norm(f.client) === norm(client) && (fiRank(fiStatut(f)) < fiRank("Programmée") || f.id === it.fiche))
   .sort((a, b) => (b.rushId ? 1 : 0) - (a.rushId ? 1 : 0) || fiRank(fiStatut(b)) - fiRank(fiStatut(a)) || String(a.date || "9").localeCompare(String(b.date || "9"))); }
@@ -2079,7 +2099,7 @@ function rfDelete(c, it, ask){ if (ask && !confirm("Supprimer « " + it.name + "
 function rfToDepot(c, it){ if (!it.url){ toast("Le fichier n’est pas encore arrivé."); return; }
   const l = PD.flist(c), k = l.indexOf(it); if (k >= 0) l.splice(k, 1); it.fini = false; PD.list(c).push(it); PD.save();
   // Comme un dépôt normal : Claude écoute la vidéo et prépare les descriptions tout de suite
-  it.asked = true; GC.api("POST","/api/g-prod/describe", { client: c, url: it.url, file: it.name, kind: "video" }).then(q => { if (q.queued){ it.wait = q.queued; PD.save(); pdPoll(); } }).catch(() => { it.asked = false; });
+  it.asked = true; pdDecrire({ client: c, url: it.url, file: it.name, kind: "video" }).then(q => { if (q.queued){ it.wait = q.queued; PD.save(); pdPoll(); } }).catch(e => { it.asked = !!(e && e.refus); });
   toast("« " + it.name + " » est dans le Dépôt de " + c + ". Claude écrit les descriptions."); render(); }
 /* ---------- Atelier montage (Matis, 23/11/2026) : la page du pôle montage (installer un poste, rangement, circuit, outils, agents,
    signature, feuille de route). Source : Drive 20_PRODUCTION/Module Claude/page atelier/ ; copiée ici dans public/atelier-montage.html. */
@@ -4958,7 +4978,12 @@ function pmPremiersPas(w, info){
     li.appendChild(box); ol.appendChild(li); });
   c.appendChild(ol); w.appendChild(c);
 }
-function pmCompte(w){
+function pmClaude(w){
+  const c = pmCard("Descriptions par Claude", "Pour proposer les descriptions du Dépôt, l’appli envoie à Claude (Anthropic, États-Unis) la transcription de la vidéo ou le visuel, et la fiche du client. Rien ne part sans ton accord.");
+  const l = el("label","inline"), cb = el("input"); cb.type = "checkbox"; cb.checked = claudeEtat() === true;
+  cb.onchange = () => { claudeFixer(cb.checked); toast(cb.checked ? "Claude écrira les propositions de descriptions." : "Plus rien n’est envoyé à Claude : tu écris les descriptions toi-même."); };
+  l.append(cb, document.createTextNode(" J’accepte l’envoi à Claude")); c.appendChild(l); w.appendChild(c); }
+function pmCompte(w){ pmClaude(w);
   if (S.secours){
     const c = pmCard("Accès de secours", "Tu es connecté avec le mot de passe commun de l’agence. Il sert seulement à créer les comptes ou à dépanner. Définis ton mot de passe dans Équipe et accès, puis reconnecte-toi avec ton identifiant.");
     const a = el("div","pm-actions"); a.append(btn("Aller à Équipe et accès","lemon", () => { S.ui.pmTab = "equipe"; render(); }), btn("Se déconnecter","", () => GC.logout())); c.appendChild(a); w.appendChild(c); return;
