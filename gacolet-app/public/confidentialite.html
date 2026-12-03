@@ -51,7 +51,7 @@ footer{margin-top:44px;color:var(--gris);font-size:13px}
   <h2>Données collectées</h2>
   <div class="tab"><table>
     <tr><th>Données</th><th>À quoi elles servent</th></tr>
-    <tr><td><b>Compte</b> : nom ou prénom, adresse mail, mot de passe (enregistré chiffré, jamais lisible), téléphone et poste si vous les ajoutez, photo de profil</td><td>Vous connecter, vous reconnaître dans l'équipe ou dans votre espace client</td></tr>
+    <tr><td><b>Compte</b> : nom ou prénom, adresse mail, mot de passe (enregistré sous forme hachée, jamais lisible), téléphone et poste si vous les ajoutez, photo de profil</td><td>Vous connecter, vous reconnaître dans l'équipe ou dans votre espace client</td></tr>
     <tr><td><b>Contenus de travail</b> : messages, notes vocales, photos, vidéos et documents envoyés, tâches, événements, idées, feuilles de tournage</td><td>Le fonctionnement même de l'application</td></tr>
     <tr><td><b>Données techniques</b> : jeton de connexion, jeton de notification de l'appareil, heure de dernière lecture des conversations</td><td>Rester connecté, recevoir les notifications, afficher « Lu »</td></tr>
   </table></div>
@@ -78,7 +78,7 @@ footer{margin-top:44px;color:var(--gris);font-size:13px}
     <li><b>Meta</b> (par des tableaux Google Sheets) : suivi des campagnes publicitaires des clients.</li>
     <li><b>Google</b> : lecture de ces tableaux, et recherche d'entreprises (Google Maps) pour l'équipe commerciale.</li>
     <li><b>Anthropic (Claude)</b> : propositions de descriptions de publications, à partir de la transcription de la vidéo (ou du visuel) et de la fiche du client. Rien n'est envoyé sans l'accord de la personne qui utilise la fonction, demandé dans l'application avant le premier envoi ; sans cet accord, la description s'écrit à la main. Pour les personnes que l'on voit ou que l'on entend dans les vidéos des clients, l'agence agit pour le compte du client, dans le cadre du contrat qui les lie.</li>
-    <li><b>GIPHY</b> : recherche d'images animées dans la messagerie ; seul le mot recherché est envoyé.</li>
+    <li><b>GIPHY</b> : recherche d'images animées dans la messagerie. La recherche passe par notre serveur : GIPHY reçoit seulement le mot recherché, sans votre nom ni votre adresse.</li>
     <li><b>Apple</b> : envoi des notifications sur iPhone, iPad et Mac.</li>
   </ul>
 
@@ -95,7 +95,8 @@ footer{margin-top:44px;color:var(--gris);font-size:13px}
   <h2>Durée de conservation</h2>
   <ul>
     <li>Tant que votre compte existe, ses données sont gardées.</li>
-    <li>Un message supprimé est effacé aussitôt. Les autres éléments supprimés restent récupérables 30 jours dans la corbeille.</li>
+    <li>Un message supprimé disparaît aussitôt de l'application. Les autres éléments supprimés restent récupérables 30 jours dans la corbeille. Dans les deux cas, une copie peut subsister dans les sauvegardes jusqu'à leur effacement, 30 jours au plus.</li>
+    <li>À la fin du contrat d'un client ou au départ d'un membre de l'équipe, l'agence désactive le compte : la connexion est coupée partout. Ses coordonnées sont effacées sur simple demande, comme avec « Supprimer mon compte ».</li>
     <li>Les vidéos et visuels déposés pour publication sont effacés de nos serveurs dès que Metricool en a sa copie, et au plus tard 30 jours après leur dépôt s'ils ne sont pas publiés.</li>
     <li>Les sauvegardes sont conservées 30 jours.</li>
   </ul>
