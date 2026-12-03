@@ -355,6 +355,8 @@ module.exports = function (app, { db, wrap, root }) {
     if (disabled !== Number(u.disabled) || role !== u.role) pv++;
     let infoS = u.info || "";
     if (b.poste != null) { const info = infoOf(u); info.poste = String(b.poste).replace(/\s+/g, " ").trim().slice(0, 60); infoS = JSON.stringify(info); }
+    // Date de désactivation : sert à l'effacement automatique 12 mois après (page de confidentialité)
+    if (disabled !== Number(u.disabled)) { const info = JSON.parse(infoS || "{}"); if (disabled) info.desactive = stamp(); else delete info.desactive; infoS = JSON.stringify(info); }
     await db.run("UPDATE gusers SET username = ?, role = ?, disabled = ?, pass = ?, pv = ?, info = ? WHERE id = ?", [username, role, disabled, pass, pv, infoS, u.id]);
     res.json({ ok: true });
   }));
@@ -369,6 +371,32 @@ module.exports = function (app, { db, wrap, root }) {
     await db.run("DELETE FROM gusers WHERE id = ?", [u.id]);
     res.json({ ok: true });
   }));
+
+  // ---------- Durées de conservation (page de confidentialité, 03/12/2026) ----------
+  // Compte désactivé depuis 12 mois : coordonnées, photo et identifiant effacés, comme « Supprimer mon compte » (le nom reste sur les échanges).
+  // Message de plus de 3 ans : effacé comme un message supprimé.
+  const AN = 365 * 864e5;
+  async function conservation() {
+    const now = Date.now();
+    for (const u of await db.all("SELECT * FROM gusers WHERE disabled = 1")) {
+      const info = infoOf(u);
+      if (info.supprime) continue;
+      if (!info.desactive) { info.desactive = stamp(); await db.run("UPDATE gusers SET info = ? WHERE id = ?", [JSON.stringify(info), u.id]); continue; }
+      if (now - Date.parse(info.desactive) < AN) continue;
+      await db.run("UPDATE gusers SET pass = '', pv = ?, info = ?, username = ? WHERE id = ?",
+        [Number(u.pv) + 1, JSON.stringify({ supprime: stamp(), auto: 1 }), ("supprime-" + u.id).toLowerCase().slice(0, 40), u.id]);
+      RESET.delete(u.id);
+    }
+    const lim = new Date(now - 3 * AN).toISOString(); let n = 0;
+    for (const r of await db.all("SELECT id, data FROM docs WHERE col = 'messages' AND deleted = 0 AND updated_at < ?", [lim])) {
+      let d = {}; try { d = JSON.parse(r.data); } catch (e) {}
+      if ((d.at || "") >= lim) continue;
+      await db.run("UPDATE docs SET deleted = 1, data = '{}', updated_at = ? WHERE col = 'messages' AND id = ?", [stamp(), r.id]); n++;
+    }
+    if (n) bump();
+  }
+  setTimeout(() => conservation().catch(e => console.error("conservation", e.message)), 90000).unref();
+  setInterval(() => conservation().catch(e => console.error("conservation", e.message)), 864e5).unref();
 
   // ---------- Aperçu de l'espace client (propriétaires) ----------
   const PREVIEW_MAIL = "apercu@agence.interne";
