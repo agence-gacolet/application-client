@@ -393,6 +393,23 @@ module.exports = function (app, { db, wrap, root }) {
       if ((d.at || "") >= lim) continue;
       await db.run("UPDATE docs SET deleted = 1, data = '{}', updated_at = ? WHERE col = 'messages' AND id = ?", [stamp(), r.id]); n++;
     }
+    // Client parti depuis 3 ans (fin de collaboration) : ses contenus de travail sont effacés, fichiers compris.
+    // Gardés : la fiche du client archivé et la comptabilité (finance, ca, commercial), soumises aux obligations comptables.
+    const TRAVAIL = COLLS.filter(c => !["clients", "finance", "ca", "commercial", "pilotage", "formations", "messages"].includes(c));
+    for (const c of await db.all("SELECT data FROM docs WHERE col = 'clients' AND deleted = 0")) {
+      let cl = {}; try { cl = JSON.parse(c.data); } catch (e) {}
+      const fin = cl.archived && (cl.archive || {}).endedAt;
+      if (!cl.name || !fin || now - Date.parse(fin) < 3 * AN) continue;
+      for (const r of await db.all("SELECT col, id, data FROM docs WHERE deleted = 0 AND col IN (" + TRAVAIL.map(() => "?").join(",") + ")", TRAVAIL)) {
+        let d = {}; try { d = JSON.parse(r.data); } catch (e) {}
+        if (d.client !== cl.name) continue;
+        for (const m of String(r.data).match(/\/f\/[a-f0-9]{32}(\.[a-z0-9]{1,7})?/g) || []) {
+          const autres = await db.one("SELECT id FROM docs WHERE deleted = 0 AND NOT (col = ? AND id = ?) AND data LIKE ? LIMIT 1", [r.col, r.id, "%" + m + "%"]);
+          if (!autres) try { fs.unlinkSync(path.join(DIR, m.slice(3))); } catch (e) {}
+        }
+        await db.run("UPDATE docs SET deleted = 1, data = '{}', updated_at = ? WHERE col = ? AND id = ?", [stamp(), r.col, r.id]); n++;
+      }
+    }
     if (n) bump();
   }
   setTimeout(() => conservation().catch(e => console.error("conservation", e.message)), 90000).unref();
