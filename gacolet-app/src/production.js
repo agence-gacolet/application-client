@@ -43,6 +43,22 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     return { fiche, strat: strat ? String(strat.raw || "").slice(0, 9000) : "" };
   }
 
+  // Heures conseillées par Metricool pour un jour et un réseau (Matis, 04/12/2026) : les 3 meilleures heures, gardées 6 h
+  const BEST = new Map();
+  app.get("/api/g-prod/besttimes", auth, wrap(async (req, res) => {
+    const name = String(req.query.client || ""), date = String(req.query.date || "").slice(0, 10), net = ["instagram","facebook","tiktok","linkedin","youtube"].includes(String(req.query.net)) ? String(req.query.net) : "instagram";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Date attendue : AAAA-MM-JJ." });
+    const blog = await blogFor(name); if (!blog || !process.env.METRICOOL_USER_TOKEN) return res.json({ hours: [] });
+    const key = [blog, date, net].join("|"), c = BEST.get(key); if (c && Date.now() - c.at < 6 * 3600000) return res.json({ hours: c.hours, net });
+    let hours = [];
+    try { const j = await mc("GET", "/v2/scheduler/besttimes/" + net, { blogId: blog, start: date + "T00:00:00", end: date + "T23:59:59", timezone: "Europe/Paris" });
+      const iso = ((new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7) + 1, days = (j && j.data) || [], d = days.find(x => Number(x.dayOfWeek) === iso) || days[0];
+      const list = ((d && d.bestTimesByHour) || []).filter(h => h.value > 0).sort((a, b) => b.value - a.value), max = list.length ? list[0].value : 1;
+      hours = list.slice(0, 3).sort((a, b) => a.hourOfDay - b.hourOfDay).map(h => ({ time: String(h.hourOfDay).padStart(2, "0") + ":00", score: Math.round(100 * h.value / max) }));
+    } catch (e) { console.error("Heures Metricool :", e.message); }
+    BEST.set(key, { at: Date.now(), hours }); res.json({ hours, net });
+  }));
+
   // Heure habituelle du client : lue dans sa fiche (« publiés à 18 h », « lundi à 10 h »), sinon 18 h
   const usualHour = f => { const m = String([f.perMonth, f.remember].join(" ")).match(/(\d{1,2})\s*h\s*(\d{2})?/); return m ? String(m[1]).padStart(2, "0") + ":" + (m[2] || "00") : "18:00"; };
   const perMonth = f => { const m = String(f.perMonth || "").match(/\d+/); return m ? Math.max(1, Math.min(31, Number(m[0]))) : 8; };
