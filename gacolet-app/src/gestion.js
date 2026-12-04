@@ -236,8 +236,15 @@ module.exports = function (app, { db, wrap, root }) {
   const pendingOf = async login => { const l = String(login || "").trim().toLowerCase().replace(/\s+/g, " "); if (!l) return null;
     const ps = (await pendings()).filter(p => l.includes("@") ? p.email === l : (p.prenom + " " + p.nom).toLowerCase().replace(/\s+/g, " ") === l);
     return ps.length === 1 ? ps[0] : null; };
+  // Fiche du Tableau clients créée toute seule quand un compte client arrive et qu'aucune fiche ne porte ce nom (Matis, 04/12/2026)
+  async function ensureFiche(name, email) {
+    const fiches = await docsLike("clients", '"name"');
+    if (fiches.some(d => sameName(d.name, name))) return;
+    await put("clients", newId(), { name, since: stamp().slice(0, 10), email: email || "", note: "Fiche créée automatiquement à l’inscription d’un compte client." });
+  }
   async function makeClientUser(cid, p) {
     const c = await db.one("SELECT * FROM clients WHERE id = ? AND active = 1", [Number(cid)]); if (!c) return null;
+    await ensureFiche(c.name, p.email);
     const token = crypto.randomBytes(24).toString("hex");
     const r = await db.run("INSERT INTO users (client_id, prenom, nom, entreprise, email, tel, activite, zone, reseaux, objectif, clientele, dispo, token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [c.id, p.prenom, p.nom, c.name, p.email, "", "", "", "", "", "", "", token, stamp()]);
@@ -246,7 +253,9 @@ module.exports = function (app, { db, wrap, root }) {
   }
   // Création du compte : prénom, nom, adresse, mot de passe. Adresse inscrite sur la fiche d'un client (Tableau clients) : rattaché tout de suite ;
   // sinon le compte attend que l'agence le rattache. Le code GAC reste accepté (site, anciens courriels) mais n'est plus demandé.
-  app.post("/api/c-compte", wrap(async (req, res) => {
+  // Inscription libre fermée (Matis, 04/12/2026) : l'agence crée les identifiants et les envoie au client
+  app.post("/api/c-compte", (req, res) => res.status(403).json({ error: "Les comptes sont créés par l’agence. Demandez vos identifiants à l’agence." }));
+  app.post("/api/c-compte-libre-ferme", wrap(async (req, res) => {
     await ensure();
     const ip = req.ip || "x", t = tries.get(ip) || { n: 0, at: Date.now() };
     if (Date.now() - t.at > 10 * 60000) { t.n = 0; t.at = Date.now(); }
@@ -269,6 +278,43 @@ module.exports = function (app, { db, wrap, root }) {
     if (c) return res.json({ token: await makeClientUser(c.id, p) });
     await put("_cattente", newId(), p);
     res.json({ attente: true });
+  }));
+  // Côté agence : créer le compte d'une personne du client (prénom, nom, adresse, mot de passe), depuis la fiche du Tableau clients.
+  // Sans espace client à ce nom, il est créé (code, pack com, marque Metricool connue d'après le nom).
+  app.post("/api/g-ccompte", auth, ownerOnly, wrap(async (req, res) => {
+    const b = req.body || {}, cl = (x, n) => String(x || "").replace(/\s+/g, " ").trim().slice(0, n);
+    const name = cl(b.name, 120), prenom = cl(b.prenom, 80), nom = cl(b.nom, 80), email = cl(b.email, 160).toLowerCase(), pw = String(b.password || "");
+    if (!name) return res.status(400).json({ error: "Client inconnu." });
+    if (!prenom) return res.status(400).json({ error: "Indique au moins le prénom." });
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: "Adresse mail non valide." });
+    if (pw.length < 8) return res.status(400).json({ error: "Le mot de passe doit faire au moins 8 caractères." });
+    if (await userByMail(email)) return res.status(409).json({ error: "Cette adresse est celle d’un compte de l’équipe." });
+    if (await clientAccount(email)) return res.status(409).json({ error: "Cette adresse a déjà un compte client." });
+    let c = (await db.all("SELECT * FROM clients WHERE active = 1")).find(x => sameName(x.name, name));
+    if (!c) {
+      const code = await newCode("com"), blog = ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || "");
+      await db.run("INSERT INTO clients (code, name, formula, modules, metricool_blog_id, contacts_goal, qualified_definition, drive_url, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
+        [code, name, "", "com", blog, 0, "", "", new Date().toISOString()]);
+      c = await db.one("SELECT * FROM clients WHERE code = ?", [code]);
+    }
+    await makeClientUser(c.id, { prenom, nom, email, pass: hashPw(pw), at: stamp() });
+    res.json({ ok: true });
+  }));
+  // Déplacer un compte vers une autre entreprise (plusieurs comptes par entreprise, Matis 04/12/2026)
+  app.patch("/api/g-ccompte/:id", auth, ownerOnly, wrap(async (req, res) => {
+    const u = await db.one("SELECT * FROM users WHERE id = ? AND token NOT LIKE 'retire-%'", [Number(req.params.id)]); if (!u) return res.status(404).json({ error: "Compte introuvable." });
+    const c = await db.one("SELECT * FROM clients WHERE id = ? AND active = 1", [Number((req.body || {}).clientId)]); if (!c) return res.status(400).json({ error: "Entreprise introuvable." });
+    await db.run("UPDATE users SET client_id = ?, entreprise = ? WHERE id = ?", [c.id, c.name, u.id]);
+    await ensureFiche(c.name, "");
+    res.json({ ok: true });
+  }));
+  // Nouveau mot de passe d'un compte client (oubli) : l'agence le change et l'envoie
+  app.post("/api/g-ccompte/:id/pass", auth, ownerOnly, wrap(async (req, res) => {
+    const pw = String((req.body && req.body.password) || ""); if (pw.length < 8) return res.status(400).json({ error: "Le mot de passe doit faire au moins 8 caractères." });
+    const u = await db.one("SELECT * FROM users WHERE id = ? AND token NOT LIKE 'retire-%'", [Number(req.params.id)]); if (!u) return res.status(404).json({ error: "Compte introuvable." });
+    const cp = (await current("_cpass", "u" + u.id)) || {};
+    await put("_cpass", "u" + u.id, { email: cp.email || String(u.email || "").toLowerCase(), pass: hashPw(pw), at: stamp() });
+    res.json({ ok: true, email: cp.email || u.email || "" });
   }));
   // Côté agence : comptes en attente, à rattacher à un client (ou refuser)
   app.get("/api/g-cattente", auth, ownerOnly, wrap(async (req, res) => {
@@ -560,6 +606,7 @@ module.exports = function (app, { db, wrap, root }) {
     const blog = String(b.blog || "").replace(/\D/g, "").slice(0, 20) || ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || "");
     await db.run("INSERT INTO clients (code, name, formula, modules, metricool_blog_id, contacts_goal, qualified_definition, drive_url, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
       [code, name, String(b.formula || "").slice(0, 120), m, blog, Number(b.goal) || 0, String(b.qualifiedDef || "").slice(0, 2000), "", new Date().toISOString()]);
+    await ensureFiche(name, "");
     res.json({ ok: true, code });
   }));
   app.patch("/api/g-codes/:id", auth, ownerOnly, wrap(async (req, res) => {
