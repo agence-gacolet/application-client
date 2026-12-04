@@ -82,7 +82,7 @@ module.exports = function (db) {
 
   const idOf = endpoint => crypto.createHash("sha256").update(String(endpoint)).digest("hex");
   // Appareil Apple : { apns: jeton hexadécimal, env: "dev" | "prod", off: types coupés dans Paramètres de l'appli }
-  const TYPES = ["msg", "tache", "rappel", "invit"];
+  const TYPES = ["msg", "tache", "rappel", "invit", "valider", "tournage", "bilan"];   // client : msg, valider, tournage, bilan (Matis, 04/12/2026)
   const okApns = s => s && /^[0-9a-f]{64,200}$/i.test(String(s.apns || ""));
   const okSub = s => okApns(s) || s && typeof s.endpoint === "string" && /^https:\/\//.test(s.endpoint) && s.endpoint.length < 1000 && s.keys && s.keys.p256dh && s.keys.auth;
 

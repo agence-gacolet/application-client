@@ -1008,7 +1008,15 @@ module.exports = function (app, { db, wrap, root }) {
     const quand = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? ", pour le " + new Date(d.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
     PUSH.send("g", [who], { title: "Tâche" + (by ? " de " + by : ""), body: (d.client ? d.client + " : " : "") + String(d.title || "Nouvelle tâche").slice(0, 200) + quand, url: "/gestion#taches", tag: "t-" + id, type: "tache" }).catch(() => {});
   };
-  const afterTask = (col, id, d, u, before) => { if (col === "tasks" && d) pushTache(id, d, u, before); return FICHES.apres(col, id, before || null, d, u && u.name); };
+  // Feuille de tournage envoyée (ou renvoyée) au client : notification à ses comptes (Matis, 04/12/2026)
+  const nomSimple = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const pushFeuille = async (id, d, before) => {
+    if (!d || !d.sentAt || (before && before.sentAt === d.sentAt) || !app.locals.pushClient) return;
+    const c = (await db.all("SELECT id, name FROM clients WHERE active = 1")).find(r => nomSimple(r.name) && nomSimple(r.name) === nomSimple(d.client)); if (!c) return;
+    const quand = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? " du " + new Date(d.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
+    app.locals.pushClient(c.id, { title: "Agence Gacolet, tournages", body: "Votre feuille de tournage" + quand + " est prête : à valider.", url: "/#tournages", tag: "shoot-" + id, type: "tournage" }).catch(() => {});
+  };
+  const afterTask = (col, id, d, u, before) => { if (col === "tasks" && d) pushTache(id, d, u, before); if (col === "shoots") pushFeuille(id, d, before).catch(() => {}); return FICHES.apres(col, id, before || null, d, u && u.name); };
 
   // Créer ou remplacer
   app.put("/api/g/:col/:id", auth, wrap(async (req, res) => {
@@ -1497,7 +1505,7 @@ module.exports = function (app, { db, wrap, root }) {
       doc.sent = { at: new Date().toISOString(), by: req.user.name, html }; }
     await put("_bilans", bilanId(cid, m), doc);
     res.json({ ok: true, saved: doc });
-    if (b.send) app.locals.pushClient(cid, { title: "Votre bilan est arrivé", body: "Le point du mois préparé par l’agence vous attend dans Bilans.", url: "/#bilans", tag: "bilan-" + m }).catch(() => {});
+    if (b.send) app.locals.pushClient(cid, { title: "Votre bilan est arrivé", body: "Le point du mois préparé par l’agence vous attend dans Bilans.", url: "/#bilans", tag: "bilan-" + m, type: "bilan" }).catch(() => {});
   }));
 
   require("./bilangen")({ app, auth, ownerOnly, wrap, db, put, bilanData, normName, perOf });
