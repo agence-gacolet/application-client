@@ -1001,7 +1001,14 @@ module.exports = function (app, { db, wrap, root }) {
   // Une seule fiche par contenu (Matis, 01/12/2026) : la date « À poster le » d'une tâche va sur la fiche du contenu (collection idees),
   // plus aucun événement « post-<tâche> » n'est créé dans l'agenda. Les passages d'état (rush, tâche, fiche) sont dans src/fiches.js.
   const FICHES = require("./fiches")({ app, auth, wrap, db, current, put, stamp, bump: () => bump() });
-  const afterTask = (col, id, d, u, before) => FICHES.apres(col, id, before || null, d, u && u.name);
+  // Tâche donnée à quelqu'un d'autre (nouvelle, ou changement de « Pour ») : notification à cette personne (Matis, 04/12/2026)
+  const pushTache = (id, d, u, before) => {
+    const who = String((d && d.who) || ""), by = (u && u.name) || "";
+    if (!who || d.done || who === by || (before && before.who === who)) return;
+    const quand = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? ", pour le " + new Date(d.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
+    PUSH.send("g", [who], { title: "Tâche" + (by ? " de " + by : ""), body: (d.client ? d.client + " : " : "") + String(d.title || "Nouvelle tâche").slice(0, 200) + quand, url: "/gestion#taches", tag: "t-" + id, type: "tache" }).catch(() => {});
+  };
+  const afterTask = (col, id, d, u, before) => { if (col === "tasks" && d) pushTache(id, d, u, before); return FICHES.apres(col, id, before || null, d, u && u.name); };
 
   // Créer ou remplacer
   app.put("/api/g/:col/:id", auth, wrap(async (req, res) => {
@@ -1536,7 +1543,7 @@ module.exports = function (app, { db, wrap, root }) {
         const start = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), +tm.slice(0, 2), +tm.slice(3, 5)) / 60000, left = start - now.min;
         if (left > rem || left < rem - 10 || left < 0) continue; const key = e.id + "_" + day; if (await current("_remind", key)) continue;
         await put("_remind", key, { at: new Date().toISOString() });
-        await PUSH.send("g", who, { title: "Rappel : " + title, body: (day === now.day ? "Aujourd’hui" : "Demain") + " à " + tm.replace(":", " h ") + (e.place ? ", " + e.place : ""), url: "/gestion#agenda", tag: "ev-" + e.id }); }
+        await PUSH.send("g", who, { title: "Rappel : " + title, body: (day === now.day ? "Aujourd’hui" : "Demain") + " à " + tm.replace(":", " h ") + (e.place ? ", " + e.place : ""), url: "/gestion#agenda", tag: "ev-" + e.id, type: "rappel" }); }
       // Invitation : chaque personne ajoutée dans « Qui » reçoit une notification (sauf celle qui a fait la modification)
       if (!who.length || e.date < now.day && !(e.repeat && e.repeat !== "none")) continue;
       const inv = await current("_invited", e.id), fresh = Date.now() - Date.parse(e.updatedAt || e.createdAt || 0) < 15 * 60000;
@@ -1544,17 +1551,23 @@ module.exports = function (app, { db, wrap, root }) {
       if (!add.length) continue;
       await put("_invited", e.id, { names: [...new Set([...done, ...who])] });
       const to = add.filter(n => n !== e.updatedBy && n !== e.createdBy);
-      if (fresh && to.length) await PUSH.send("g", to, { title: "Invitation : " + title, body: new Date(e.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (tm ? " à " + tm.replace(":", " h ") : "") + ". Réponds dans l’agenda.", url: "/gestion#agenda", tag: "inv-" + e.id });
+      if (fresh && to.length) await PUSH.send("g", to, { title: "Invitation : " + title, body: new Date(e.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) + (tm ? " à " + tm.replace(":", " h ") : "") + ". Réponds dans l’agenda.", url: "/gestion#agenda", tag: "inv-" + e.id , type: "invit" });
     }
   }
   setInterval(() => agendaTick().catch(e => console.error("Agenda", e.message)), 60000).unref();
   setTimeout(() => agendaTick().catch(() => {}), 15000).unref();
   app.post("/api/g-push/off", auth, wrap(async (req, res) => { await PUSH.remove((req.body || {}).endpoint || ""); res.json({ ok: true }); }));
+  /* Appli Apple (Matis, 04/12/2026) : l'iPhone envoie son jeton Apple et les types coupés dans Paramètres ; retiré à la déconnexion */
+  app.post("/api/g-push/ios", auth, wrap(async (req, res) => { if (req.user.preview) return res.status(403).json({ error: "Aperçu." }); const b = req.body || {};
+    await PUSH.save("g", req.user.name, { apns: b.token, env: b.env, off: b.off }); res.json({ ok: true, pret: PUSH.apnsPret() }); }));
+  app.post("/api/g-push/ios/off", auth, wrap(async (req, res) => { await PUSH.removeApns((req.body || {}).token); res.json({ ok: true }); }));
   app.post("/api/g-push/test", auth, wrap(async (req, res) => res.json({ sent: await PUSH.send("g", [req.user.name], { title: "Agence Gacolet", body: "Les notifications marchent sur cet appareil.", url: "/gestion#parametres", tag: "test" }) })));
   /* Notifications push des clients (Matis, 27/11) : chaque personne du client abonne ses appareils dans Paramètres ; abonnement rangé sous « u<id> » */
   app.get("/api/c-push/key", cauth, wrap(async (req, res) => res.json({ key: await PUSH.key() })));
   app.post("/api/c-push", cauth, wrap(async (req, res) => { await PUSH.save("c", "u" + req.cu.id, (req.body || {}).sub); res.json({ ok: true }); }));
   app.post("/api/c-push/off", cauth, wrap(async (req, res) => { await PUSH.remove((req.body || {}).endpoint || ""); res.json({ ok: true }); }));
+  app.post("/api/c-push/ios", cauth, wrap(async (req, res) => { const b = req.body || {}; await PUSH.save("c", "u" + req.cu.id, { apns: b.token, env: b.env, off: b.off }); res.json({ ok: true, pret: PUSH.apnsPret() }); }));
+  app.post("/api/c-push/ios/off", cauth, wrap(async (req, res) => { await PUSH.removeApns((req.body || {}).token); res.json({ ok: true }); }));
   app.post("/api/c-push/test", cauth, wrap(async (req, res) => res.json({ sent: await PUSH.send("c", ["u" + req.cu.id], { title: "Agence Gacolet", body: "Les notifications marchent sur cet appareil.", url: "/#parametres", tag: "test" }) })));
   // Personnes d’un client à prévenir (sans l’aperçu de l’agence ni les accès retirés)
   async function clientOwners(cid){ return (await db.all("SELECT id FROM users WHERE client_id = ? AND email <> ? AND token NOT LIKE 'retire-%'", [Number(cid), PREVIEW_MAIL])).map(r => "u" + r.id); }
@@ -1573,9 +1586,9 @@ module.exports = function (app, { db, wrap, root }) {
     const f = Array.isArray(d.files) ? d.files : [];
     const what = d.audio ? "Message vocal" : String(d.text || "").trim() || (f.length > 1 ? f.length + " fichiers" : f.length ? (/^image\//.test(f[0].type || "") ? "Photo" : /^video\//.test(f[0].type || "") ? "Vidéo" : "Fichier") : "Nouveau message");
     const body = (dm ? "" : who + " : ") + what.slice(0, 300);
-    await PUSH.send("g", to, { title, body, url: "/gestion#messagerie", ch, tag: "ch-" + ch });
+    await PUSH.send("g", to, { title, body, url: "/gestion#messagerie", ch, tag: "ch-" + ch, type: "msg" });
     if (!d.ext) { const m = ch.match(/^(?:tg:)?cg:(\d+)$/) || ch.match(/^cdm:(\d+)\|/);
-      if (m) await PUSH.send("c", await clientOwners(m[1]), { title: ch.startsWith("cdm:") ? who + ", Agence Gacolet" : shoot ? "Agence Gacolet, tournages" : "Agence Gacolet", body: (ch.startsWith("cdm:") ? "" : who + " : ") + what.slice(0, 300), url: "/#messagerie", ch, tag: "ch-" + ch }); }
+      if (m) await PUSH.send("c", await clientOwners(m[1]), { title: ch.startsWith("cdm:") ? who + ", Agence Gacolet" : shoot ? "Agence Gacolet, tournages" : "Agence Gacolet", body: (ch.startsWith("cdm:") ? "" : who + " : ") + what.slice(0, 300), url: "/#messagerie", ch, tag: "ch-" + ch, type: "msg" }); }
   }
 
   // ---------- Prélèvements, contrats et factures : le propriétaire saisit, le client consulte ----------
