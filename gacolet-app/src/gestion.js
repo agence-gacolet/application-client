@@ -208,6 +208,7 @@ module.exports = function (app, { db, wrap, root }) {
     if (u && !Number(u.disabled) && u.pass && checkPw(pw, u.pass)) { tries.delete(ip); return res.json({ key: makeToken(u) }); }
     // Compte client (appli, 04/12/2026) : même écran que l'équipe, adresse ou « prénom nom » + mot de passe ; l'appli ouvre alors l'espace client
     if (!u) { const cu = await clientAccount(username); if (cu && cu.pass && checkPw(pw, cu.pass)) { tries.delete(ip); return res.json({ client: true, token: cu.token }); } }
+    if (!u) { const pa = await pendingOf(username); if (pa && checkPw(pw, pa.pass)) return res.status(403).json({ error: "Votre compte attend la validation de l’agence. Vous pourrez entrer dès qu’elle l’aura rattaché à votre entreprise." }); }
     if (process.env.ADMIN_PASSWORD && pw === process.env.ADMIN_PASSWORD) { tries.delete(ip); return res.json({ key: legacyKey(), secours: true }); }
     t.n++; tries.set(ip, t);
     if (u && Number(u.disabled)) return res.status(401).json({ error: "Ce compte est suspendu. Vois avec Gabriel ou Matis." });
@@ -228,7 +229,23 @@ module.exports = function (app, { db, wrap, root }) {
     const c = await db.one("SELECT id FROM clients WHERE id = ? AND active = 1", [hit[0].client_id]); if (!c) return null;
     return Object.assign({}, hit[0], { pass: passOf(hit[0].id).pass });
   }
-  // Création du compte : le code GAC dit de quel client il s'agit, puis prénom, nom, adresse et mot de passe
+  // Comptes en attente (Matis, 04/12/2026 : le client ne voit jamais de code) : docs « _cattente », rattachés par l'agence
+  async function pendings() {
+    return (await db.all("SELECT id, data FROM docs WHERE col = '_cattente' AND deleted = 0")).map(r => { let d = {}; try { d = JSON.parse(r.data || "{}"); } catch (e) {} return Object.assign({ id: r.id }, d); });
+  }
+  const pendingOf = async login => { const l = String(login || "").trim().toLowerCase().replace(/\s+/g, " "); if (!l) return null;
+    const ps = (await pendings()).filter(p => l.includes("@") ? p.email === l : (p.prenom + " " + p.nom).toLowerCase().replace(/\s+/g, " ") === l);
+    return ps.length === 1 ? ps[0] : null; };
+  async function makeClientUser(cid, p) {
+    const c = await db.one("SELECT * FROM clients WHERE id = ? AND active = 1", [Number(cid)]); if (!c) return null;
+    const token = crypto.randomBytes(24).toString("hex");
+    const r = await db.run("INSERT INTO users (client_id, prenom, nom, entreprise, email, tel, activite, zone, reseaux, objectif, clientele, dispo, token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [c.id, p.prenom, p.nom, c.name, p.email, "", "", "", "", "", "", "", token, stamp()]);
+    await put("_cpass", "u" + r.id, { email: p.email, pass: p.pass, at: stamp() });
+    return token;
+  }
+  // Création du compte : prénom, nom, adresse, mot de passe. Adresse inscrite sur la fiche d'un client (Tableau clients) : rattaché tout de suite ;
+  // sinon le compte attend que l'agence le rattache. Le code GAC reste accepté (site, anciens courriels) mais n'est plus demandé.
   app.post("/api/c-compte", wrap(async (req, res) => {
     await ensure();
     const ip = req.ip || "x", t = tries.get(ip) || { n: 0, at: Date.now() };
@@ -237,18 +254,32 @@ module.exports = function (app, { db, wrap, root }) {
     t.n++; tries.set(ip, t);
     const b = req.body || {}, cl = (x, n) => String(x || "").replace(/\s+/g, " ").trim().slice(0, n);
     const code = String(b.code || "").toUpperCase().replace(/\s+/g, ""), prenom = cl(b.prenom, 80), nom = cl(b.nom, 80), email = cl(b.email, 160).toLowerCase(), pw = String(b.password || "");
-    const c = /^GAC-\w{4}-\w{2}$/.test(code) ? await db.one("SELECT * FROM clients WHERE code = ? AND active = 1", [code]) : null;
-    if (!c) return res.status(404).json({ error: "Ce code n’est pas reconnu. Vérifiez-le ou écrivez à l’agence." });
     if (!prenom || !nom) return res.status(400).json({ error: "Indiquez votre prénom et votre nom." });
     if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: "Adresse mail non valide." });
     if (pw.length < 8) return res.status(400).json({ error: "Le mot de passe doit faire au moins 8 caractères." });
     if (await userByMail(email) || await clientAccount(email)) return res.status(409).json({ error: "Cette adresse a déjà un compte. Connectez-vous avec elle." });
-    const token = crypto.randomBytes(24).toString("hex");
-    const r = await db.run("INSERT INTO users (client_id, prenom, nom, entreprise, email, tel, activite, zone, reseaux, objectif, clientele, dispo, token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      [c.id, prenom, nom, c.name, email, "", "", "", "", "", "", "", token, stamp()]);
-    await put("_cpass", "u" + r.id, { email, pass: hashPw(pw), at: stamp() });
+    if (await pendingOf(email)) return res.status(409).json({ error: "Cette adresse a déjà un compte, en attente de validation par l’agence." });
+    let c = /^GAC-\w{4}-\w{2}$/.test(code) ? await db.one("SELECT * FROM clients WHERE code = ? AND active = 1", [code]) : null;
+    if (!c) {   // adresse connue d'une fiche client
+      const fiche = (await docsLike("clients", "@")).find(d => String(d.email || "").toLowerCase().split(/[\s,;]+/).includes(email));
+      if (fiche) c = (await db.all("SELECT * FROM clients WHERE active = 1")).find(x => sameName(x.name, fiche.name)) || null;
+    }
+    const p = { prenom, nom, email, pass: hashPw(pw), at: stamp() };
     tries.delete(ip);
-    res.json({ token });
+    if (c) return res.json({ token: await makeClientUser(c.id, p) });
+    await put("_cattente", newId(), p);
+    res.json({ attente: true });
+  }));
+  // Côté agence : comptes en attente, à rattacher à un client (ou refuser)
+  app.get("/api/g-cattente", auth, ownerOnly, wrap(async (req, res) => {
+    const cl = await db.all("SELECT id, name FROM clients WHERE active = 1 ORDER BY name");
+    res.json({ attente: (await pendings()).map(p => ({ id: p.id, prenom: p.prenom, nom: p.nom, email: p.email, at: p.at })), clients: cl });
+  }));
+  app.post("/api/g-cattente/:id", auth, ownerOnly, wrap(async (req, res) => {
+    const p = await current("_cattente", String(req.params.id)); if (!p) return res.status(404).json({ error: "Demande introuvable." });
+    if (!(req.body && req.body.refuse)) { const tok = await makeClientUser(req.body && req.body.clientId, p); if (!tok) return res.status(400).json({ error: "Client introuvable." }); }
+    await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_cattente' AND id = ?", [stamp(), String(req.params.id)]);
+    res.json({ ok: true });
   }));
 
   const infoOf = u => { try { return JSON.parse(u.info || "{}"); } catch (e) { return {}; } };
