@@ -4067,7 +4067,14 @@ function ideaToItem(i){
   const first = i.title || lines[0] || (i.link ? "Vidéo d’exemple" : "Idée");
   const links = [i.link, i.links].concat(t.match(/https?:\/\/\S+/g) || []).filter(Boolean).join("\n").split("\n").filter((x, k, a) => x && a.indexOf(x) === k).join("\n");
   return { id: tgId(), kind: ["parle","muet","photo"].includes(i.tgKind) ? i.tgKind : "parle", title: first.length > 90 ? first.slice(0, 87) + "…" : first,
-    line: i.title ? (i.line || "") : lines.slice(1).join("\n").slice(0, 2000), links, files: i.files || [], status: "", fromIdea: i.id };
+    line: ideaPrec(i), links, files: i.files || [], status: "", fromIdea: i.id };
+}
+/* Texte sous le titre d'un sujet repris d'une idée : sa précision, sinon son texte sans la ligne du titre ni les liens (Matis, 04/12/2026) */
+function ideaPrec(i){
+  if (String(i.line || "").trim()) return i.line;
+  const l = String(i.text || "").split("\n").map(x => x.trim()).filter(x => x && !/^https?:\/\//i.test(x)), t = String(i.title || "").trim();
+  if (l.length && (!t || l[0] === t)) l.shift();
+  return l.join("\n").slice(0, 2000);
 }
 const ideaLabel = i => (i.title || String(i.text || "").split("\n")[0] || (i.link ? "Vidéo d’exemple" : "Idée")).slice(0, 110);
 /* Feuilles : chaque idée reprise est marquée « prévue » ; une idée retirée de la feuille redevient libre */
@@ -4168,7 +4175,8 @@ function tgPdf(s, preview){
   const O = location.origin;
   const vids = tgVideos(s), parle = vids.filter(v => v.kind !== "muet"), muet = vids.filter(v => v.kind === "muet");
   let n = 0;
-  const li = v => { n++; const links = tgLinks(v.links); return `<div class="it"><span class="no">${String(n).padStart(2, "0")}</span><div><div class="ti">${E(v.title || "Sans titre")}</div>${v.line ? `<div class="ln">${E(v.line)}</div>` : ""}${links.length ? `<div class="lk">${links.map(E).join(" · ")}</div>` : ""}</div></div>`; };
+  const ligne = v => { if (String(v.line || "").trim() || !v.fromIdea) return v.line || ""; const i = (S.d.idees || []).find(x => x.id === v.fromIdea); return i ? ideaPrec(i) : ""; };
+  const li = v => { n++; const links = tgLinks(v.links), ln = ligne(v); return `<div class="it"><span class="no">${String(n).padStart(2, "0")}</span><div><div class="ti">${E(v.title || "Sans titre")}</div>${ln ? `<div class="ln">${E(ln)}</div>` : ""}${links.length ? `<div class="lk">${links.map(E).join(" · ")}</div>` : ""}</div></div>`; };
   const sect = (title, arr) => arr.length ? `<h2>${title}</h2>${arr.map(li).join("")}` : "";
   const info = [["Date", s.date ? fmtDL(s.date) + " " + s.date.slice(0, 4) : ""], ["Heure", s.time ? fmtTime(s.time) : ""], ["Durée", s.duration], ["Lieu", s.place], ["À l’image", s.onCamera], ["Équipe", (s.team || []).join(", ")]].filter(x => x[1]);
   const rules = tgLinks(s.rules);
