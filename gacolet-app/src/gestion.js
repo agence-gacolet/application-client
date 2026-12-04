@@ -206,12 +206,51 @@ module.exports = function (app, { db, wrap, root }) {
     // Identifiant ou adresse de courriel (Paramètres > Mon compte) : les deux ouvrent le même compte
     const u = !username ? null : username.includes("@") ? await userByMail(username) : await db.one("SELECT * FROM gusers WHERE username = ?", [username]);
     if (u && !Number(u.disabled) && u.pass && checkPw(pw, u.pass)) { tries.delete(ip); return res.json({ key: makeToken(u) }); }
+    // Compte client (appli, 04/12/2026) : même écran que l'équipe, adresse ou « prénom nom » + mot de passe ; l'appli ouvre alors l'espace client
+    if (!u) { const cu = await clientAccount(username); if (cu && cu.pass && checkPw(pw, cu.pass)) { tries.delete(ip); return res.json({ client: true, token: cu.token }); } }
     if (process.env.ADMIN_PASSWORD && pw === process.env.ADMIN_PASSWORD) { tries.delete(ip); return res.json({ key: legacyKey(), secours: true }); }
     t.n++; tries.set(ip, t);
     if (u && Number(u.disabled)) return res.status(401).json({ error: "Ce compte est suspendu. Vois avec Gabriel ou Matis." });
     if (u && !u.pass) return res.status(401).json({ error: "Ce compte n’a pas encore de mot de passe. Gabriel ou Matis doit le définir dans Paramètres." });
     res.status(401).json({ error: "Identifiant ou mot de passe incorrect." });
   }));
+  // ---------- Comptes clients avec adresse et mot de passe (appli, 04/12/2026) ----------
+  // Le mot de passe est gardé à part (docs « _cpass », id « u<id du compte> ») : la table users ne change pas, le site continue avec le code.
+  const CLIENT_OK = "token NOT LIKE 'retire-%' AND email NOT LIKE '%@agence.interne'";
+  async function clientAccount(login) {
+    const l = String(login || "").trim().toLowerCase(); if (!l) return null;
+    const cps = await db.all("SELECT id, data FROM docs WHERE col = '_cpass' AND deleted = 0");
+    const passOf = id => { const r = cps.find(x => x.id === "u" + id); if (!r) return null; try { return JSON.parse(r.data || "{}"); } catch (e) { return null; } };
+    const users = (await db.all("SELECT * FROM users WHERE " + CLIENT_OK)).filter(x => passOf(x.id));
+    const hit = l.includes("@") ? users.filter(x => String(passOf(x.id).email || "").toLowerCase() === l)
+      : users.filter(x => (String(x.prenom || "") + " " + String(x.nom || "")).trim().toLowerCase().replace(/\s+/g, " ") === l.replace(/\s+/g, " "));
+    if (hit.length !== 1) return null;   // nom porté par deux comptes : il faut l'adresse
+    const c = await db.one("SELECT id FROM clients WHERE id = ? AND active = 1", [hit[0].client_id]); if (!c) return null;
+    return Object.assign({}, hit[0], { pass: passOf(hit[0].id).pass });
+  }
+  // Création du compte : le code GAC dit de quel client il s'agit, puis prénom, nom, adresse et mot de passe
+  app.post("/api/c-compte", wrap(async (req, res) => {
+    await ensure();
+    const ip = req.ip || "x", t = tries.get(ip) || { n: 0, at: Date.now() };
+    if (Date.now() - t.at > 10 * 60000) { t.n = 0; t.at = Date.now(); }
+    if (t.n >= 10) return res.status(429).json({ error: "Trop d’essais. Réessayez dans quelques minutes." });
+    t.n++; tries.set(ip, t);
+    const b = req.body || {}, cl = (x, n) => String(x || "").replace(/\s+/g, " ").trim().slice(0, n);
+    const code = String(b.code || "").toUpperCase().replace(/\s+/g, ""), prenom = cl(b.prenom, 80), nom = cl(b.nom, 80), email = cl(b.email, 160).toLowerCase(), pw = String(b.password || "");
+    const c = /^GAC-\w{4}-\w{2}$/.test(code) ? await db.one("SELECT * FROM clients WHERE code = ? AND active = 1", [code]) : null;
+    if (!c) return res.status(404).json({ error: "Ce code n’est pas reconnu. Vérifiez-le ou écrivez à l’agence." });
+    if (!prenom || !nom) return res.status(400).json({ error: "Indiquez votre prénom et votre nom." });
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: "Adresse mail non valide." });
+    if (pw.length < 8) return res.status(400).json({ error: "Le mot de passe doit faire au moins 8 caractères." });
+    if (await userByMail(email) || await clientAccount(email)) return res.status(409).json({ error: "Cette adresse a déjà un compte. Connectez-vous avec elle." });
+    const token = crypto.randomBytes(24).toString("hex");
+    const r = await db.run("INSERT INTO users (client_id, prenom, nom, entreprise, email, tel, activite, zone, reseaux, objectif, clientele, dispo, token, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [c.id, prenom, nom, c.name, email, "", "", "", "", "", "", "", token, stamp()]);
+    await put("_cpass", "u" + r.id, { email, pass: hashPw(pw), at: stamp() });
+    tries.delete(ip);
+    res.json({ token });
+  }));
+
   const infoOf = u => { try { return JSON.parse(u.info || "{}"); } catch (e) { return {}; } };
   async function userByMail(mail) {
     const m = String(mail || "").trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(m)) return null;
@@ -1185,6 +1224,14 @@ module.exports = function (app, { db, wrap, root }) {
     if (u.email === PREVIEW_MAIL) { const p = await db.one("SELECT prenom, nom FROM users WHERE client_id = ? AND email NOT LIKE '%@agence.interne' AND token NOT LIKE 'retire-%' ORDER BY id LIMIT 1", [c.id]); req.cname = p ? (cap(p.prenom) + " " + cap(p.nom)).trim() : c.name; }
     next();
   })().catch(e => { console.error(e); res.status(500).json({ error: "Erreur du serveur." }); });
+  // Suppression du compte par le client lui-même (appli, exigence d'Apple) : mot de passe demandé, le compte est retiré comme depuis Paramètres
+  app.post("/api/c/supprimer", cauth, wrap(async (req, res) => {
+    const cp = await current("_cpass", "u" + req.cu.id);
+    if (cp && cp.pass && !checkPw(String((req.body && req.body.password) || ""), cp.pass)) return res.status(403).json({ error: "Mot de passe incorrect." });
+    await db.run("UPDATE users SET token = ? WHERE id = ?", ["retire-" + crypto.randomBytes(20).toString("hex"), req.cu.id]);
+    if (cp) await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_cpass' AND id = ?", [stamp(), "u" + req.cu.id]);
+    res.json({ ok: true });
+  }));
   const cgOf = c => "cg:" + c.id;
   /* Membres de l’équipe dans les groupes d’un client (Matis, 17/11) : groupe principal = Gabriel et Clara, groupe tournage = Gabriel et Matis,
      on peut en ajouter. Réglage { "<id client>": { main: [noms], shoot: [noms] } } dans cfg/cgmembers. */
