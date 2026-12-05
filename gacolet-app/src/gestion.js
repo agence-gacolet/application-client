@@ -1508,6 +1508,71 @@ module.exports = function (app, { db, wrap, root }) {
     if (b.send) app.locals.pushClient(cid, { title: "Votre bilan est arrivé", body: "Le point du mois préparé par l’agence vous attend dans Bilans.", url: "/#bilans", tag: "bilan-" + m, type: "bilan" }).catch(() => {});
   }));
 
+  // ---------- Liens d'un espace client (Matis, 05/12/2026 : « qu'on ne soit pas à l'aveugle ») ----------
+  // Ce qui est relié à chaque espace : comptes, groupes, marque Metricool, fiche du Tableau clients, feuilles et bilans envoyés ;
+  // alertes quand un lien manque ou part vers personne ; un envoi de feuille ou de bilan peut être annulé.
+  async function liensEtat(){
+    const espaces = await db.all("SELECT id, name, active, metricool_blog_id FROM clients ORDER BY name");
+    const users = await db.all("SELECT id, client_id, prenom, nom, email FROM users WHERE token NOT LIKE 'retire-%' AND email NOT LIKE '%@agence.interne' ORDER BY id");
+    const fiches = (await db.all("SELECT id, data FROM docs WHERE col = 'clients' AND deleted = 0")).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return { id: r.id }; } });
+    const feuilles = (await docsLike("shoots", '"sentAt":"')).filter(f => f.sentAt);
+    const bilans = (await db.all("SELECT id, data FROM docs WHERE col = '_bilans' AND deleted = 0")).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return { id: r.id }; } }).filter(b => b.sent);
+    return { espaces, users, fiches, feuilles, bilans };
+  }
+  const marqueDe = blog => blog ? ((PUB_PLAN.find(x => x[1] === String(blog)) || [])[0] || "marque n° " + blog) : "";
+  function alertesEspace(c, E){
+    const a = [];
+    if (!c.active) a.push("Espace désactivé : le client ne peut plus se connecter.");
+    if (!c.metricool_blog_id) a.push("Pas de marque Metricool : l’onglet À valider restera vide.");
+    if (!E.fiches.some(f => sameName(f.name, c.name))) a.push("Aucune fiche du Tableau clients à ce nom : vérifier l’orthographe des deux côtés.");
+    if (!E.users.some(u => u.client_id === c.id)) a.push("Aucun compte client : personne ne voit cet espace.");
+    const jumeaux = E.espaces.filter(x => x.id !== c.id && sameName(x.name, c.name));
+    if (jumeaux.length) a.push("Un autre espace porte le même nom (n° " + jumeaux.map(x => x.id).join(", ") + ") : les feuilles de tournage partent dans les deux.");
+    return a;
+  }
+  // Vue d'ensemble : nombre d'alertes par espace, et feuilles envoyées à un nom qui ne correspond à aucun espace
+  app.get("/api/g-liens", auth, ownerOnly, wrap(async (req, res) => {
+    const E = await liensEtat(), parEspace = {};
+    E.espaces.forEach(c => { parEspace[c.id] = alertesEspace(c, E).length; });
+    const perdues = E.feuilles.filter(f => !E.espaces.some(c => c.active && sameName(c.name, f.client)))
+      .map(f => ({ id: f.id, client: f.client || "", num: f.num || "", date: f.date || "", sentAt: f.sentAt, sentBy: f.sentBy || "" }));
+    res.json({ parEspace, perdues });
+  }));
+  app.get("/api/g-liens/:id", auth, ownerOnly, wrap(async (req, res) => {
+    const id = Number(req.params.id), E = await liensEtat(), c = E.espaces.find(x => x.id === id);
+    if (!c) return res.status(404).json({ error: "Espace introuvable." });
+    const comptes = E.users.filter(u => u.client_id === id).map(u => ({ id: u.id, nom: ((u.prenom || "") + " " + (u.nom || "")).trim(), email: u.email || "" }));
+    const equipe = await cgMembers(id), fiche = E.fiches.find(f => sameName(f.name, c.name));
+    const idees = (await docsLike("idees", '"cid":' + id)).filter(i => Number(i.cid) === id).length;
+    res.json({
+      espace: { id, nom: c.name, actif: !!c.active, blog: c.metricool_blog_id || "", marque: marqueDe(c.metricool_blog_id) },
+      fiche: fiche ? { id: fiche.id, nom: fiche.name } : null,
+      comptes,
+      groupes: { principal: { equipe: equipe.main, clients: comptes.map(x => x.nom) }, tournage: { equipe: equipe.shoot, clients: comptes.map(x => x.nom) } },
+      feuilles: E.feuilles.filter(f => sameName(f.client, c.name)).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)))
+        .map(f => ({ id: f.id, num: f.num || "", date: f.date || "", sentAt: f.sentAt, sentBy: f.sentBy || "", statut: ["ok", "mod", "no"].includes(f.clientStatus) ? f.clientStatus : "wait" })),
+      bilans: E.bilans.filter(b => Number(b.cid) === id).sort((a, b) => String(b.month).localeCompare(String(a.month)))
+        .map(b => ({ id: b.id, mois: b.month || "", sentAt: b.sent.at || "", sentBy: b.sent.by || "" })),
+      idees,
+      alertes: alertesEspace(c, E),
+    });
+  }));
+  // Annuler un envoi : la feuille ou le bilan disparaît de l'espace du client (la notification déjà reçue ne peut pas être reprise)
+  app.post("/api/g-liens/feuille/:id/annuler", auth, ownerOnly, wrap(async (req, res) => {
+    const id = String(req.params.id); if (!okId(id)) return res.status(400).json({ error: "Demande invalide." });
+    const cur = await current("shoots", id); if (!cur || !cur.sentAt) return res.status(404).json({ error: "Cette feuille n’est pas envoyée." });
+    const annule = { at: new Date().toISOString(), by: req.user.name, sentAt: cur.sentAt, client: cur.client || "" };
+    await put("shoots", id, Object.assign({}, cur, { sentAt: "", sentBy: "", clientStatus: "", clientNote: "", clientBy: "", clientAt: "", unsent: annule }));
+    res.json({ ok: true });
+  }));
+  app.post("/api/g-liens/bilan/:id/annuler", auth, ownerOnly, wrap(async (req, res) => {
+    const id = String(req.params.id); if (!/^c\d+-[\w-]{2,20}$/.test(id)) return res.status(400).json({ error: "Demande invalide." });
+    const cur = await current("_bilans", id); if (!cur || !cur.sent) return res.status(404).json({ error: "Ce bilan n’est pas envoyé." });
+    const doc = Object.assign({}, cur, { unsent: { at: new Date().toISOString(), by: req.user.name, sentAt: cur.sent.at } }); delete doc.sent;
+    await put("_bilans", id, doc);
+    res.json({ ok: true });
+  }));
+
   require("./bilangen")({ app, auth, ownerOnly, wrap, db, put, bilanData, normName, perOf });
 
   // ---------- Notifications push de l’équipe : le message s’affiche en entier, comme sur WhatsApp ----------
