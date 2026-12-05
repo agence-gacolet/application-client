@@ -197,6 +197,9 @@ module.exports = function (app, { db, wrap, root }) {
 
   // ---------- Connexion ----------
   const tries = new Map();
+  // Version minimale de l'appli Apple (Matis, 05/12/2026) : en dessous de ce numéro de build, l'appli demande la mise à jour.
+  // Réglage APP_MIN_BUILD sur l'hébergement (0 ou absent : aucune version bloquée).
+  app.get("/api/app-version", (req, res) => res.set("Cache-Control", "no-store").json({ minBuild: Number(process.env.APP_MIN_BUILD) || 0 }));
   app.post("/api/g-login", wrap(async (req, res) => {
     await ensure();
     const ip = req.ip || "x", t = tries.get(ip) || { n: 0, at: Date.now() };
