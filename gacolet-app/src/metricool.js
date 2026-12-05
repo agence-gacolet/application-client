@@ -99,7 +99,20 @@ async function fetchMonth(blogId, month) {
 
 // Oublie le planning gardé en mémoire d'une marque (dépôt d'une publication à valider)
 function forget(blogId) { for (const k of [...cache.keys()]) if (k.startsWith(String(blogId) + ":")) cache.delete(k); }
-module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision };
+// Noms des marques du compte agence (garde-fou d'Accès : la marque reliée doit ressembler au nom de l'entreprise). 10 min en mémoire ; [] si Metricool ne répond pas.
+let brandsCache = { at: 0, list: [] };
+async function fetchBrands() {
+  if (!process.env.METRICOOL_USER_TOKEN) return [];
+  if (Date.now() - brandsCache.at < 600000 && brandsCache.list.length) return brandsCache.list;
+  try {
+    const r = await fetch(BASE + "/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" } });
+    const j = r.ok ? await r.json() : null, arr = Array.isArray(j) ? j : (j && j.data) || [];
+    const list = arr.filter(b => b && b.id && !b.deleted).map(b => ({ blog: String(b.id), name: String(b.label || b.title || "").trim() })).filter(b => b.name);
+    if (list.length) brandsCache = { at: Date.now(), list };
+  } catch (e) {}
+  return brandsCache.list;
+}
+module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision, fetchBrands };
 
 // Publication envoyée « en vérification » dans Metricool : identifiants nécessaires pour l'approuver ou la refuser
 function reviewOf(p) {

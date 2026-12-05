@@ -5333,6 +5333,7 @@ function editCode(x){
     const known = (S.brands || []).find(y => norm(y.name) === norm(x.name));
     const iB = fld("Marque Metricool (numéro)", Object.assign(el("input"), { value: x.metricool_blog_id || (known ? known.blog : ""), inputMode: "numeric", placeholder: "Ex. 6875110" }), true);
     { const dl = el("datalist"); dl.id = "cd-brands"; (S.brands || []).forEach(y => { const o = el("option"); o.value = y.blog; o.label = y.name; dl.appendChild(o); }); f.appendChild(dl); iB.setAttribute("list","cd-brands"); }
+    if (x.blog_alerte) f.appendChild(el("p","err", x.blog_alerte));
     // Tableau de suivi Meta (Google Sheets) du client : choisi ici, à côté de sa marque Metricool
     const iS = el("select"); { const o0 = el("option", null, S.gs ? "Aucun" : "Lecture des tableaux…"); o0.value = ""; iS.appendChild(o0); }
     const fillSheets = () => { const files = Object.entries(((S.gs || {}).cfg || {}).files || {}).filter(([, v]) => !v.off).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), "fr"));

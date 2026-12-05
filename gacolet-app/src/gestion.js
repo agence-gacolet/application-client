@@ -292,7 +292,7 @@ module.exports = function (app, { db, wrap, root }) {
     if (await clientAccount(email)) return res.status(409).json({ error: "Cette adresse a déjà un compte client." });
     let c = (await db.all("SELECT * FROM clients WHERE active = 1")).find(x => sameName(x.name, name));
     if (!c) {
-      const code = await newCode("com"), blog = ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || "");
+      const code = await newCode("com"); let blog = ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || ""); if (blog && await marquePrise(blog, 0)) blog = "";
       await db.run("INSERT INTO clients (code, name, formula, modules, metricool_blog_id, contacts_goal, qualified_definition, drive_url, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
         [code, name, "", "com", blog, 0, "", "", new Date().toISOString()]);
       c = await db.one("SELECT * FROM clients WHERE code = ?", [code]);
@@ -592,34 +592,69 @@ module.exports = function (app, { db, wrap, root }) {
   const SUFFIX = { com: "RS", meta: "MT", "com,meta": "RM" };
   const newCode = async m => { let code; for (let i = 0; i < 30; i++){ code = "GAC-" + rnd(4) + "-" + (SUFFIX[m] || "RS"); if (!await db.one("SELECT id FROM clients WHERE code = ?", [code])) return code; } throw new Error("Code impossible à générer, réessaie."); };
   const modsOf = arr => ["com", "meta"].filter(x => (arr || []).includes(x)).join(",") || "com";
+  // ---------- Garde-fou de la marque Metricool (Matis, 05/12/2026) ----------
+  // Refus si la marque est déjà reliée à une autre entreprise ; alerte rouge si son nom ne ressemble pas au nom de l'entreprise.
+  const MOTS_VIDES = new Set(["le", "la", "les", "l", "de", "du", "des", "d", "et", "en", "au", "aux", "sarl", "sas", "sasu", "eurl", "sa", "sci", "ets", "groupe", "the"]);
+  const motsNom = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\([^)]*\)/g, " ").split(/[^a-z0-9]+/).filter(w => w && !MOTS_VIDES.has(w));
+  function ressemble(a, b){
+    const A = motsNom(a), B = motsNom(b); if (!A.length || !B.length) return true;
+    const ca = A.join(""), cb = B.join("");
+    if (ca.includes(cb) || cb.includes(ca)) return true;
+    if (A.some(w => w.length >= 3 && B.some(v => v.length >= 3 && (v === w || v.startsWith(w) || w.startsWith(v))))) return true;
+    // sigle, mots courts compris : « La Vie La Construction » / « LVLC »
+    const tous = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const sig = x => tous(x).map(w => w[0]).join(""), plat = x => tous(x).join("");
+    return [sig(a), A.map(w => w[0]).join("")].includes(plat(b)) || [sig(b), B.map(w => w[0]).join("")].includes(plat(a));
+  }
+  async function nomsMarques(){
+    let list = []; try { list = await require("./metricool").fetchBrands(); } catch (e) {}
+    const out = new Map(PUB_PLAN.filter(x => x[1]).map(x => [x[1], x[0]]));
+    list.forEach(b => out.set(b.blog, b.name)); return out;
+  }
+  const alerteMarque = (nomEspace, blog, noms) => { if (!blog) return ""; const n = noms.get(String(blog)); return n && !ressemble(nomEspace, n) ? "La marque Metricool « " + n + " » ne ressemble pas au nom « " + nomEspace + " » : vérifie que c’est la bonne, sinon ce client verra les publications d’un autre." : ""; };
+  async function marquePrise(blog, saufId){
+    if (!blog) return null;
+    return await db.one("SELECT id, name FROM clients WHERE metricool_blog_id = ? AND active = 1 AND id <> ?", [String(blog), Number(saufId) || 0]);
+  }
+  const refusMarque = c => "Cette marque Metricool est déjà reliée à « " + c.name + " ». Retire-la de cette entreprise d’abord : une marque ne sert qu’à un seul espace.";
   app.get("/api/g-codes", auth, ownerOnly, wrap(async (req, res) => {
     const cl = await db.all("SELECT id, code, name, formula, modules, metricool_blog_id, contacts_goal, qualified_definition, active, created_at FROM clients ORDER BY name");
     // Les comptes internes (Aperçu, mode test) ne sont pas des personnes inscrites du client
     const us = await db.all("SELECT id, client_id, prenom, nom, email, created_at FROM users WHERE token NOT LIKE 'retire-%' AND email NOT LIKE '%@agence.interne' ORDER BY id");
     // Marques Metricool connues (plan de publication) : proposées dans la fiche du code, remplies d'après le nom du client
-    res.json({ clients: cl.map(c => ({ ...c, people: us.filter(u => u.client_id === c.id) })), brands: PUB_PLAN.filter(x => x[1]).map(x => ({ name: x[0], blog: x[1] })) });
+    const noms = await nomsMarques(), prises = {};
+    cl.filter(c => c.active && c.metricool_blog_id).forEach(c => { (prises[c.metricool_blog_id] = prises[c.metricool_blog_id] || []).push(c.name); });
+    res.json({ clients: cl.map(c => ({ ...c, people: us.filter(u => u.client_id === c.id), blog_name: noms.get(String(c.metricool_blog_id || "")) || "",
+      blog_alerte: alerteMarque(c.name, c.metricool_blog_id, noms) || ((prises[c.metricool_blog_id] || []).length > 1 ? "Cette marque est aussi reliée à « " + prises[c.metricool_blog_id].filter(n => n !== c.name).join(", ") + " » : un seul espace doit la garder." : "") })),
+      brands: [...noms].map(([blog, name]) => ({ name, blog })).sort((a, b) => a.name.localeCompare(b.name, "fr")) });
   }));
   app.post("/api/g-codes", auth, ownerOnly, wrap(async (req, res) => {
     const b = req.body || {}, name = String(b.name || "").trim().slice(0, 120);
     if (!name) return res.status(400).json({ error: "Nom du client obligatoire." });
-    const m = modsOf(b.modules), code = await newCode(m);
-    const blog = String(b.blog || "").replace(/\D/g, "").slice(0, 20) || ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || "");
+    const m = modsOf(b.modules), saisi = String(b.blog || "").replace(/\D/g, "").slice(0, 20);
+    if (saisi) { const p = await marquePrise(saisi, 0); if (p) return res.status(409).json({ error: refusMarque(p) }); }
+    let blog = saisi || ((PUB_PLAN.find(x => x[1] && sameName(x[0], name)) || [])[1] || "");
+    if (!saisi && blog && await marquePrise(blog, 0)) blog = "";
+    const code = await newCode(m);
     await db.run("INSERT INTO clients (code, name, formula, modules, metricool_blog_id, contacts_goal, qualified_definition, drive_url, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
       [code, name, String(b.formula || "").slice(0, 120), m, blog, Number(b.goal) || 0, String(b.qualifiedDef || "").slice(0, 2000), "", new Date().toISOString()]);
     await ensureFiche(name, "");
-    res.json({ ok: true, code });
+    res.json({ ok: true, code, alerte: alerteMarque(name, blog, await nomsMarques()) });
   }));
   app.patch("/api/g-codes/:id", auth, ownerOnly, wrap(async (req, res) => {
     const id = Number(req.params.id), b = req.body || {};
     const c = await db.one("SELECT * FROM clients WHERE id = ?", [id]); if (!c) return res.status(404).json({ error: "Client introuvable." });
     if (b.renew){ const code = await newCode(c.modules); await db.run("UPDATE clients SET code = ? WHERE id = ?", [code, id]); return res.json({ ok: true, code }); }
     const m = b.modules ? modsOf(b.modules) : c.modules;
-    if (b.blog != null) await db.run("UPDATE clients SET metricool_blog_id = ? WHERE id = ?", [String(b.blog).replace(/\D/g, "").slice(0, 20), id]);
+    let alerte = "";
+    if (b.blog != null) { const blog = String(b.blog).replace(/\D/g, "").slice(0, 20);
+      const p = await marquePrise(blog, id); if (p) return res.status(409).json({ error: refusMarque(p) });
+      await db.run("UPDATE clients SET metricool_blog_id = ? WHERE id = ?", [blog, id]); alerte = alerteMarque(b.name || c.name, blog, await nomsMarques()); }
     await db.run("UPDATE clients SET name = ?, formula = ?, modules = ?, contacts_goal = ?, qualified_definition = ?, active = ? WHERE id = ?",
       [b.name != null ? String(b.name).trim().slice(0, 120) || c.name : c.name, b.formula != null ? String(b.formula).slice(0, 120) : c.formula, m,
        b.goal != null ? Number(b.goal) || 0 : c.contacts_goal, b.qualifiedDef != null ? String(b.qualifiedDef).slice(0, 2000) : c.qualified_definition, b.active != null ? (b.active ? 1 : 0) : c.active, id]);
     if (m !== c.modules){ const code = c.code.replace(/-\w{2}$/, "-" + (SUFFIX[m] || "RS")); if (!await db.one("SELECT id FROM clients WHERE code = ? AND id <> ?", [code, id])) await db.run("UPDATE clients SET code = ? WHERE id = ?", [code, id]); }
-    res.json({ ok: true });
+    res.json({ ok: true, alerte });
   }));
   app.delete("/api/g-codes/user/:id", auth, ownerOnly, wrap(async (req, res) => {
     // On coupe l’accès sans effacer l’historique (validations, demandes) : le jeton est remplacé.
@@ -1512,6 +1547,7 @@ module.exports = function (app, { db, wrap, root }) {
   // Ce qui est relié à chaque espace : comptes, groupes, marque Metricool, fiche du Tableau clients, feuilles et bilans envoyés ;
   // alertes quand un lien manque ou part vers personne ; un envoi de feuille ou de bilan peut être annulé.
   async function liensEtat(){
+    nomsLiens = await nomsMarques();
     const espaces = await db.all("SELECT id, name, active, metricool_blog_id FROM clients ORDER BY name");
     const users = await db.all("SELECT id, client_id, prenom, nom, email FROM users WHERE token NOT LIKE 'retire-%' AND email NOT LIKE '%@agence.interne' ORDER BY id");
     const fiches = (await db.all("SELECT id, data FROM docs WHERE col = 'clients' AND deleted = 0")).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return { id: r.id }; } });
@@ -1519,11 +1555,17 @@ module.exports = function (app, { db, wrap, root }) {
     const bilans = (await db.all("SELECT id, data FROM docs WHERE col = '_bilans' AND deleted = 0")).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return { id: r.id }; } }).filter(b => b.sent);
     return { espaces, users, fiches, feuilles, bilans };
   }
-  const marqueDe = blog => blog ? ((PUB_PLAN.find(x => x[1] === String(blog)) || [])[0] || "marque n° " + blog) : "";
+  let nomsLiens = new Map();
+  const marqueDe = blog => blog ? (nomsLiens.get(String(blog)) || "marque n° " + blog) : "";
   function alertesEspace(c, E){
     const a = [];
     if (!c.active) a.push("Espace désactivé : le client ne peut plus se connecter.");
     if (!c.metricool_blog_id) a.push("Pas de marque Metricool : l’onglet À valider restera vide.");
+    else {
+      const am = alerteMarque(c.name, c.metricool_blog_id, nomsLiens); if (am) a.push(am);
+      const autres = E.espaces.filter(x => x.id !== c.id && x.active && String(x.metricool_blog_id) === String(c.metricool_blog_id));
+      if (autres.length) a.push("La même marque Metricool est reliée à « " + autres.map(x => x.name).join(", ") + " » : ces clients voient les mêmes publications.");
+    }
     if (!E.fiches.some(f => sameName(f.name, c.name))) a.push("Aucune fiche du Tableau clients à ce nom : vérifier l’orthographe des deux côtés.");
     if (!E.users.some(u => u.client_id === c.id)) a.push("Aucun compte client : personne ne voit cet espace.");
     const jumeaux = E.espaces.filter(x => x.id !== c.id && sameName(x.name, c.name));
