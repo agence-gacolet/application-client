@@ -70,7 +70,7 @@ const store = { get(k){ try { return JSON.parse(localStorage.getItem(k)); } catc
 const norm = s => String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 
 /* ---------- État ---------- */
-const S = {
+const S = { brut: {},
   me: store.get("gacolet-moi") || "",
   view: "accueil",
   db: null, canWrite: null, isOwner: false, ready: false, failed: "",
@@ -3103,7 +3103,18 @@ function vcStage(){
 function vcChat(){ const box = document.getElementById("vc-msgs"); if (!box) return; box.textContent = "";
   if (!VC.chat.length) box.appendChild(el("p","muted","Messages visibles par les personnes présentes, effacés à la fin de l’appel."));
   VC.chat.forEach(m => { const d = el("div","vc-m" + (m.mine ? " mine" : "")); if (!m.mine) d.appendChild(el("b",null,m.name)); d.appendChild(document.createTextNode(m.text)); box.appendChild(d); }); box.scrollTop = box.scrollHeight; }
+/* Appel ouvert depuis l'appli iPhone, iPad ou Mac (Matis, 05/12/2026 : « quand on appelle ça ouvre le site au lieu d'être intégré ») :
+   gestion.html?appel=<salle>&nom=<nom>#vocal n'affiche que la salle, sans le menu du site, et entre dedans tout seul. */
+const APPEL = (() => { try { const q = new URLSearchParams(location.search), room = q.get("appel"); return room ? { room, nom: q.get("nom") || "Appel", lance: false } : null; } catch(e){ return null; } })();
+if (APPEL){ document.documentElement.classList.add("appel-seul"); const st = document.createElement("style");
+  st.textContent = ".appel-seul .side,.appel-seul .mbar,.appel-seul .mtabs,.appel-seul .vc-bar,.appel-seul .gx-head{display:none!important}.appel-seul .main{margin-left:0!important}";
+  document.head.appendChild(st); }
 function vVocal(root){
+  if (APPEL){
+    if (VC.room === APPEL.room){ const st = el("section","vc-stage"); st.id = "vc-stage"; root.appendChild(st); setTimeout(vcStage, 0); return; }
+    const h = el("section","vx-hero"); const tx = el("div","vx-htx"); tx.append(el("h2", null, APPEL.nom), el("p","muted", APPEL.lance ? "Connexion à la salle…" : "Autorise le micro pour entrer dans la salle."));
+    const a = el("div","vx-hact"); a.appendChild(btn("Rejoindre","lemon vx-join", () => vcJoin(APPEL.room, APPEL.nom))); tx.appendChild(a); h.appendChild(tx); root.appendChild(h); return;
+  }
   root.appendChild(head("Vocal", "La salle de réunion de l’agence : micro, caméra et partage d’écran, sans rien installer."));
   if (VC.room){ const st = el("section","vc-stage"); st.id = "vc-stage"; root.appendChild(st); setTimeout(vcStage, 0); }
   /* Réunion puis un grand rectangle par salon privé ; visios clients et prospects restent dans le + */
@@ -3562,6 +3573,8 @@ const fiRank = st => Math.max(0, FI_ST.indexOf(st || "Idée"));
 const fiStatut = i => i.statut || (i.shoot && !i.koShoot ? "À tourner" : "Idée");
 const FI_FORMATS = ["Réel","Réel sans paroles","Carrousel","Photo","Story","Autre"];
 // Originaux repris dans les fiches (événements Éditorial, « post-* », com de l'agence) et fiches fusionnées : gardés en base, masqués à l'écran
+const PAR_CLIENT = ["rushes","shoots","idees","tasks","events","posts","cevents","keydates","edtodo","msheets","strategies","publications","cnotes"];
+function sansArchives(list){ const a = new Set((S.d.clients || []).filter(x => x.archived).map(x => x.name)); return a.size ? list.filter(d => !a.has(d.client)) : list; }
 const MASQUE = { events: d => !d.ficheId, posts: d => !d.ficheId, idees: d => !d.fusionneDans };
 // Vue « À tourner et idées » : les idées encore à faire ; les lignes reprises des calendriers (agenda, com de l'agence) et les dates passées restent dans « Toutes les fiches » et le calendrier
 const fiEnAttente = i => fiRank(fiStatut(i)) <= fiRank("À tourner") && !["agenda","com agence"].includes(i.reprise) && !(isISO(i.date) && i.date < today());
@@ -4697,6 +4710,7 @@ function cardLabels(root){
 }
 function render(){
   syncBadge();
+  if (APPEL && S.ready && !APPEL.lance){ APPEL.lance = true; if (S.view !== "vocal") S.view = "vocal"; setTimeout(() => vcJoin(APPEL.room, APPEL.nom), 0); }
   if (vcIsFull()){ vcStage(); vcRender(); return; }
   if (S.view === "focus" && document.getElementById("fo") && $("#app").contains(document.getElementById("fo"))){ renderTabs(); focusFill(); vcRender(); return; }
   if (S.view !== "campagnes") document.documentElement.classList.remove("gs-lock");
@@ -5521,8 +5535,11 @@ render();
   if (S.d.messages) notifyInit();
   COLLS.forEach(c => {
     db.collection(c).onSnapshot(snap => {
-      S.d[c] = snap.docs.filter(d => d.exists).map(d => Object.assign({id: d.id}, d.data()));
-      if (MASQUE[c]) S.d[c] = S.d[c].filter(MASQUE[c]);
+      S.brut[c] = snap.docs.filter(d => d.exists).map(d => Object.assign({id: d.id}, d.data()));
+      if (MASQUE[c]) S.brut[c] = S.brut[c].filter(MASQUE[c]);
+      /* Client archivé : ses rushs, feuilles, fiches, tâches, rendez-vous… partent avec lui ; tout revient s'il est réactivé (Matis, 05/12/2026) */
+      if (c === "clients") PAR_CLIENT.forEach(k => { if (S.brut[k]) S.d[k] = sansArchives(S.brut[k]); });
+      S.d[c] = PAR_CLIENT.includes(c) ? sansArchives(S.brut[c]) : S.brut[c];
       if (c === "messages") notifyNew();
       S.got[c] = true; if (!S.ready && COLLS.every(x => S.got[x])) S.ready = true;
       renderSoon();

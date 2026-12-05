@@ -110,7 +110,7 @@
   const shell = document.getElementById("shell"), login = document.getElementById("login");
   function boot() {
     login.hidden = true; shell.hidden = false;
-    const s = document.createElement("script"); s.src = "/gestion.js?v=171"; s.onload = () => { const r = document.createElement("script"); r.src = "/refs.js?v=2"; document.body.appendChild(r); }; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "/gestion.js?v=172"; s.onload = () => { const r = document.createElement("script"); r.src = "/refs.js?v=2"; document.body.appendChild(r); }; document.body.appendChild(s);
   }
   window.addEventListener("gc-logout", () => location.reload());
   document.getElementById("logout").onclick = () => GC.logout();

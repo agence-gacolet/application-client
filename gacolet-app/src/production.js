@@ -286,6 +286,40 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     }
   }
   setInterval(() => suiviFiches().catch(e => console.error("suivi des fiches", e.message)), 10 * 60000).unref();
+  // Rushs reliés à Metricool (Matis, 05/12/2026 : « que ce soit bien relié constamment à Metricool pour que ce soit à jour »).
+  // Toutes les 10 minutes : chaque réel publié dans Metricool qui n'est relié à aucun rush fait passer en « Posté »
+  // le plus ancien rush prêt du client (monté, ou tâche de montage cochée), tourné avant la publication.
+  // Le rush garde le numéro de la publication (mcPostId) : une publication ne sert qu'une fois ; on peut le remettre à la main.
+  const nzc = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  async function suiviRushs() {
+    if (!process.env.METRICOOL_USER_TOKEN) return;
+    const iso = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }), debut = iso(new Date(Date.now() - 45 * 86400000)), fin = iso(new Date());
+    const clients = (await db.all("SELECT name, metricool_blog_id FROM clients WHERE active = 1 AND metricool_blog_id <> ''")) || [];
+    const [rushes, tasks, suivis] = await Promise.all(["rushes", "tasks", "_fsuivi"].map(docsOf));
+    const pris = new Set(rushes.map(r => String(r.mcPostId || "")).concat(suivis.map(q => String(q.post || ""))).filter(Boolean));
+    const fait = new Set(tasks.filter(t => t.done && t.rushId).map(t => t.rushId));
+    for (const c of clients) {
+      let arr; try { const j = await mc("GET", "/v2/scheduler/posts", { blogId: c.metricool_blog_id, start: debut + "T00:00:00", end: fin + "T23:59:59", timezone: "Europe/Paris" }); arr = Array.isArray(j) ? j : (j && j.data) || []; } catch (e) { continue; }
+      const nets = p => (p.providers || []).map(x => x.network), main = arr.some(p => nets(p).includes("instagram")) ? "instagram" : "";
+      const reels = arr.filter(p => { if (p.draft) return false; const ig = p.instagramData || {}, fb = p.facebookData || {};
+        if (ig.type === "STORY" || fb.type === "STORY") return false;
+        const prov = (p.providers || []).find(x => !main || x.network === main); if (!prov || prov.status !== "PUBLISHED") return false;
+        const t = ig.type || fb.type; return t === "REEL" || t === "TRIAL_REEL" || (!t && (p.media || []).some(u => /\.(mp4|mov|webm)(\?|$)/i.test(u))); })
+        .filter(p => !pris.has(String(p.id))).map(p => ({ id: String(p.id), d: String((p.publicationDate && p.publicationDate.dateTime) || "").slice(0, 10) })).filter(p => p.d).sort((a, b) => a.d.localeCompare(b.d));
+      if (!reels.length) continue;
+      const k = nzc(c.name), prets = rushes.filter(r => nzc(r.client) === k && r.kind !== "reel" && r.status !== "Posté" && (r.status === "Monté" || fait.has(r.id)))
+        .sort((a, b) => String(a.shotAt || "").localeCompare(String(b.shotAt || "")));
+      for (const p of reels) {
+        const i = prets.findIndex(r => !r.shotAt || String(r.shotAt).slice(0, 10) <= p.d); if (i < 0) continue;
+        const r = prets.splice(i, 1)[0], before = await current("rushes", r.id); if (!before || before.status === "Posté") continue;
+        const after = Object.assign({}, before, { status: "Posté", postedAt: p.d, mcPostId: p.id, updatedAt: new Date().toISOString(), updatedBy: "Metricool" });
+        await put("rushes", r.id, after); pris.add(p.id);
+        if (fiches && fiches.apres) await fiches.apres("rushes", r.id, before, after, "Metricool");
+      }
+    }
+  }
+  setInterval(() => suiviRushs().catch(e => console.error("suivi des rushs", e.message)), 10 * 60000).unref();
+  setTimeout(() => suiviRushs().catch(e => console.error("suivi des rushs", e.message)), 60000).unref();
   setInterval(() => purgeStale().catch(() => {}), 6 * 3600000).unref();
   setInterval(() => purgeFiles().catch(() => {}), 120000).unref();
   setTimeout(() => purgeFiles().catch(() => {}), 20000).unref();
