@@ -396,6 +396,26 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     if (BANCD && !BANCD.fin) return res.json({ deja: true });
     const M = require("./metricool"), base = (req.get("x-forwarded-proto") || req.protocol) + "://" + req.get("host");
     const nets = (await netsOf(BLOG_ESSAI)).filter(x => x === "instagram" || x === "facebook");
+    // Mode « verification » : publications d'essai envoyées « en vérification » dans Metricool (créées à part).
+    // La 1re est validée, la 2e refusée avec une note, par le même code que la décision du client ; on relit leur état, puis ménage.
+    if (req.body && req.body.mode === "verification") {
+      const out = { essais: [] };
+      M.forget(BLOG_ESSAI);
+      const vus = await M.fetchScheduled(BLOG_ESSAI, 14);
+      const bruts = (await essaisPresents()).filter(x => x.postApprovalData && x.postApprovalData.approvalStatus === "pending");
+      out.trouvees = bruts.length;
+      for (let i = 0; i < Math.min(2, bruts.length); i++) {
+        const b = bruts[i], pid = "mc" + b.id, v = vus.find(x => x.id === pid), statut = i === 0 ? "ok" : "mod", t0 = Date.now();
+        const e = { id: String(b.id), decision: statut, review_lue: !!(v && v.review) };
+        try { e.reporte = v && v.review ? await M.reviewDecision(BLOG_ESSAI, pid, v.review, statut, "Essai automatique : changer le texte") : false; } catch (er) { e.erreur = String(er.message || er).slice(0, 150); }
+        e.ms = Date.now() - t0; out.essais.push(e);
+      }
+      await pause(2000);
+      const apres = await essaisPresents();
+      for (const e of out.essais) { const x = apres.find(y => String(y.uuid) === String((bruts.find(b => String(b.id) === e.id) || {}).uuid)); e.etat_metricool = x && x.postApprovalData ? x.postApprovalData.approvalStatus : x ? "sans vérification" : "introuvable"; e.brouillon = x ? !!x.draft : null; }
+      out.menage = await nettoieEssai();
+      return res.json(out);
+    }
     if ((await essaisPresents()).length) return res.status(409).json({ error: "Des publications d'essai traînent encore : lancer d'abord le nettoyage." });
     // Essai d'une seule publication : création, lecture, suppression, contrôle
     if (req.body && req.body.mode === "un") {
