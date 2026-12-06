@@ -159,7 +159,7 @@ async function analyse(it, rules, dir) {
     fs.existsSync(path.join(dir, "transcription.txt")) ? "Transcription de la vidéo : transcription.txt" : "",
     "",
     "Classe la demande : « texte » (seule la légende change), « visuel » (image ou carrousel à reprendre dans Canva, avec ou sans légende), « video » (montage du réel à reprendre dans Premiere, avec ou sans légende), « autre » (date, réseau, demande floue, sujet à voir avec le client).",
-    "Si la légende doit changer, écris la légende complète corrigée en ne changeant que ce que le client demande (garde la disposition, les coordonnées et les mots-dièse).",
+    "Si la légende doit changer, écris la légende complète corrigée : fais exactement ce que le client demande, y compris écrire toi-même dans la légende un numéro, une adresse, un lien ou une phrase qu'il donne (rien n'est ajouté après toi). Ne change rien d'autre : garde la disposition, les coordonnées déjà présentes et les mots-dièse.",
     "Pour un visuel ou une vidéo, écris la liste des corrections (une par élément, sans numéro), précise et applicable : quel élément, quel moment de la vidéo, quoi mettre à la place. Pas de valeur de réglage (niveaux, durées de fondu) : les fiches de règles de l'agence les donnent au moment de corriger.",
     "Réponds uniquement par un objet JSON : {\"type\": \"texte|visuel|video|autre\", \"resume\": \"une phrase\", \"texte\": \"légende corrigée ou chaîne vide\", \"plan\": [\"…\"]}",
   ].filter(Boolean).join("\n");
