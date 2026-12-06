@@ -106,7 +106,7 @@ app.get("/api/me", mw(auth), wrap(async (req, res) => {
   const stats = (await db.all("SELECT * FROM stats WHERE client_id = ? ORDER BY period", [c.id])).filter(s => s.module === "meta" ? open("meta") : open("stats"));
   res.json({
     me: { prenom: u.prenom, nom: u.nom, entreprise: u.entreprise },
-    client: Object.assign(publicClient(c), sp ? { pages: sp.pages, packs: sp.packs } : {}, app.locals.clientDa ? { da: await app.locals.clientDa(c) } : {}),
+    client: Object.assign(publicClient(c), sp ? { pages: sp.pages, packs: sp.packs } : {}),
     today,
     posts, postsError,
     events: await db.all("SELECT * FROM events WHERE client_id = ? AND date >= ? ORDER BY date", [c.id, today]),

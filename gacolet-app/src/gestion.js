@@ -710,12 +710,6 @@ module.exports = function (app, { db, wrap, root }) {
   // Aperçu par pack : le jeton d’aperçu d’un client affiche l’espace d’un pack donné (mémoire du serveur, le temps de l’aperçu)
   const PREVIEW_PACK = new Map();
   app.locals.clientPages = async c => pagesOf(c);
-  // DA du client pour son espace dans l’appli (Matis, 06/12/2026) : couleurs, logo et police de sa fiche
-  app.locals.clientDa = async c => {
-    const r = (await db.all("SELECT data FROM docs WHERE col = 'clients' AND deleted = 0")).map(x => { try { return JSON.parse(x.data || "{}"); } catch (e) { return {}; } }).find(d => sameName(d.name, c.name));
-    const da = (r && r.da) || {};
-    return { c1: da.c1 || "", c2: da.c2 || "", logo: da.logo || (r && r.logo) || "", font: da.font || "" };
-  };
   app.locals.clientPagesFor = async (c, u) => u && u.email === PREVIEW_MAIL && PREVIEW_PACK.has(u.token) ? pagesOf(c, { packs: PREVIEW_PACK.get(u.token) }) : pagesOf(c);
 
   app.get("/api/g-espace", auth, ownerOnly, wrap(async (req, res) => {
