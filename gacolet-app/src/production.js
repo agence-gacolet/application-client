@@ -318,6 +318,34 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
       }
     }
   }
+  // Banc d'essai Metricool (Matis, 06/12/2026 : « comme si 300 personnes l'utilisaient ») : en lecture seulement,
+  // pose n fois la question de l'écran « À valider » (publications prévues des 45 prochains jours) sur les marques reliées,
+  // par paquets simultanés, et mesure temps de réponse et erreurs. Ne crée, ne modifie et ne publie rien chez Metricool.
+  let BANC = null;
+  app.post("/api/g-essai-metricool", auth, wrap(async (req, res) => {
+    if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
+    if (BANC && !BANC.fin) return res.json(BANC);
+    const n = Math.min(Math.max(Number(req.body && req.body.n) || 300, 1), 500), par = Math.min(Math.max(Number(req.body && req.body.par) || 10, 1), 30);
+    const blogs = [...new Set(pubPlan.map(x => String(x[1] || "")).concat((await db.all("SELECT metricool_blog_id b FROM clients WHERE active = 1 AND metricool_blog_id <> ''")).map(r => String(r.b))).filter(Boolean))];
+    if (!blogs.length) return res.status(400).json({ error: "Aucune marque Metricool reliée." });
+    const iso = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }), a = iso(new Date()), b = iso(new Date(Date.now() + 45 * 86400000));
+    BANC = { n, par, marques: blogs.length, debut: new Date().toISOString(), fin: "", faits: 0, ok: 0, erreurs: {}, temps: [] };
+    res.json(BANC);
+    const B = BANC; let k = 0;
+    const un = async () => { while (k < n) { const blog = blogs[k++ % blogs.length], t0 = Date.now();
+      try { await mc("GET", "/v2/scheduler/posts", { blogId: blog, start: a + "T00:00:00", end: b + "T23:59:59", timezone: "Europe/Paris" }); B.ok++; }
+      catch (e) { const m = String(e.message || e).slice(0, 80); B.erreurs[m] = (B.erreurs[m] || 0) + 1; }
+      B.temps.push(Date.now() - t0); B.faits++; } };
+    Promise.all(Array.from({ length: par }, un)).then(() => { B.fin = new Date().toISOString(); }).catch(() => { B.fin = new Date().toISOString(); });
+  }));
+  app.get("/api/g-essai-metricool", auth, wrap(async (req, res) => {
+    if (!BANC) return res.json({ rien: true });
+    const t = [...BANC.temps].sort((x, y) => x - y), q = p => t.length ? t[Math.min(t.length - 1, Math.floor(p * t.length))] : 0;
+    const duree = ((BANC.fin ? new Date(BANC.fin) : new Date()) - new Date(BANC.debut)) / 1000;
+    res.json({ n: BANC.n, simultanes: BANC.par, marques: BANC.marques, faits: BANC.faits, ok: BANC.ok, erreurs: BANC.erreurs, fini: !!BANC.fin, duree_s: Math.round(duree),
+      median_ms: q(0.5), p95_ms: q(0.95), pire_ms: t[t.length - 1] || 0, par_seconde: duree ? Math.round(BANC.faits / duree * 10) / 10 : 0 });
+  }));
+
   setInterval(() => suiviRushs().catch(e => console.error("suivi des rushs", e.message)), 10 * 60000).unref();
   setTimeout(() => suiviRushs().catch(e => console.error("suivi des rushs", e.message)), 60000).unref();
   setInterval(() => purgeStale().catch(() => {}), 6 * 3600000).unref();
