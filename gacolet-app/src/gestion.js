@@ -6,7 +6,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const multer = require("multer");
 
-const COLLS = ["events", "tasks", "commercial", "campaigns", "rushes", "publications", "clients", "cevents", "keydates", "posts", "edtodo", "meta", "messages", "formations", "msheets", "idees", "pilotage", "ca", "finance", "strategies", "shoots", "vrooms", "cnotes"];
+const COLLS = ["events", "tasks", "commercial", "campaigns", "rushes", "publications", "clients", "cevents", "keydates", "posts", "edtodo", "meta", "messages", "formations", "msheets", "idees", "pilotage", "ca", "finance", "strategies", "shoots", "vrooms", "cnotes", "retours"];
 const ROLES = ["owner", "member", "commercial"];
 const ACCESS = {
   member: {
@@ -24,7 +24,9 @@ const VIEW_COLLS = { agenda: ["events", "tasks", "cevents", "keydates", "posts"]
   commercial: ["commercial"], clients: ["clients", "cevents", "keydates"], montage: ["rushes"], tournage: ["shoots", "rushes", "events", "clients", "idees"], publications: ["publications", "posts", "edtodo"],
   campagnes: ["campaigns", "meta", "msheets"], fiches: ["clients"], idees: ["idees"], strategie: ["strategies", "clients"],
   // Espace client (Matis, 26/11/2026) : notes d'équipe et bios par client ; le reste de la page suit les droits des autres onglets
-  espaces: ["clients", "cnotes"] };
+  espaces: ["clients", "cnotes"],
+  // Retours clients (Matis, 06/12/2026) : refus et demandes de modification envoyés depuis l’espace client
+  retours: ["retours"] };
 const DEFAULT_VIEWS = { member: ["agenda", "taches", "messagerie", "vocal", "focus", "formation"],
   commercial: ["agenda", "taches", "messagerie", "vocal", "focus", "commercial", "clients", "montage", "publications", "idees", "campagnes", "formation", "espaces"] };
 const SEED = [["Gabriel", "gabriel"], ["Matis", "matis"], ["Clara", "clara"]];
@@ -1689,6 +1691,17 @@ module.exports = function (app, { db, wrap, root }) {
   app.post("/api/c-push/test", cauth, wrap(async (req, res) => res.json({ sent: await PUSH.send("c", ["u" + req.cu.id], { title: "Agence Gacolet", body: "Les notifications marchent sur cet appareil.", url: "/#parametres", tag: "test" }) })));
   // Personnes d’un client à prévenir (sans l’aperçu de l’agence ni les accès retirés)
   async function clientOwners(cid){ return (await db.all("SELECT id FROM users WHERE client_id = ? AND email <> ? AND token NOT LIKE 'retire-%'", [Number(cid), PREVIEW_MAIL])).map(r => "u" + r.id); }
+  // Décision d’un client dans son espace (server.js, /api/decision) : gardée pour l’onglet Retours clients, avec l’état du report dans Metricool.
+  // Une demande de modification ou un refus prévient les personnes qui ont la page Retours clients.
+  app.locals.retourClient = async d => {
+    await put("retours", "d" + d.decisionId, d);
+    if (d.statut === "ok") return;
+    try { const us = await db.all("SELECT * FROM gusers WHERE disabled = 0"), to = [];
+      for (const u of us) if (u.name && (await effViews(u)).includes("retours")) to.push(u.name);
+      if (to.length) await PUSH.send("g", to, { title: (d.statut === "no" ? "Refus" : "Modification demandée") + " : " + d.client, body: (d.titre ? d.titre.slice(0, 80) + " : " : "") + String(d.note || "").slice(0, 160), url: "/gestion#retours" });
+    } catch (e) { console.error("retourClient", e.message); }
+  };
+  app.locals.retourMetricool = async (id, etat) => { const cur = await current("retours", id); if (cur) await put("retours", id, Object.assign(cur, { metricool: etat })); };
   app.locals.pushClient = async (cid, data) => PUSH.send("c", await clientOwners(cid), data);
   async function pushMsg(d, cl) {
     const ch = String(d.ch || ""), who = String(d.who || "Quelqu’un");

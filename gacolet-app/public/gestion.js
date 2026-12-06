@@ -22,9 +22,9 @@ const DAYS = ["lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche"]
 const DEFAULT_COLORS = {"Agence Gacolet":"#1D1D1B","AR Climatisation":"#E8833A","Bonobo":"#2E9E5B","Delta Sud Formation":"#D6334A","Domaine Pagezi":"#7A1F3D","Flora Design":"#C25CC9","France Étanchéité":"#2F6FE4","Gaufrement Bon":"#E3B505","Hugo Maître Nageur":"#1BA6C9","Insolent":"#5C5C57","KR Thermolaquage":"#8C6239","La Vie La Construction":"#F06A1D","Le Petit Mas":"#6E8B3D","Locamex":"#E2559C","Meyer-Pic":"#3D4FB5","Only Clean":"#17A398","Paillotte Bassamoise":"#F2A93B","SOS Pare-Brise Codognan":"#9B2226","SOS Pare-Brise Vendargues":"#4A6C8C","Sport Défense":"#8E44AD","The New Me Montpellier":"#D98BA5","Total Habitat 360":"#6C7A2E"};
 const VIEWS = [
   ["accueil","Accueil"],["agenda","Agenda"],["taches","Tâches"],["messagerie","Messagerie"],["vocal","Vocal"],["commercial","Commercial"],["clients","Calendrier clients"],
-  ["montage","Rushs"],["tournage","Feuilles de tournage"],["publications","Publications"],["reels","Réels finis"],["atelier","Atelier montage"],["depot","Dépôt"],["campagnes","Campagnes"],["formation","Formation"],["parametres","Paramètres"],["fiches","Tableau clients"],["strategie","Stratégie"],["idees","Idées"],["focus","Focus"],["finance","Finance"],["chalet","Chalet"],["espaces","Espaces clients"]
+  ["montage","Rushs"],["tournage","Feuilles de tournage"],["publications","Publications"],["reels","Réels finis"],["atelier","Atelier montage"],["depot","Dépôt"],["campagnes","Campagnes"],["formation","Formation"],["parametres","Paramètres"],["fiches","Tableau clients"],["strategie","Stratégie"],["idees","Idées"],["focus","Focus"],["finance","Finance"],["chalet","Chalet"],["retours","Retours clients"],["espaces","Espaces clients"]
 ];
-const NAV_GROUPS = [["",["accueil"]],["Au quotidien",["agenda","taches","messagerie","vocal"]],["Production",["idees","strategie","tournage","montage","reels","atelier","depot","publications"]],["Clients",["espaces","commercial","fiches"]],["Publicité",["campagnes"]],["Ressources",["formation"]],["Compte",["parametres"]]];
+const NAV_GROUPS = [["",["accueil"]],["Au quotidien",["agenda","taches","messagerie","vocal"]],["Production",["idees","strategie","tournage","montage","reels","atelier","depot","publications"]],["Clients",["retours","espaces","commercial","fiches"]],["Publicité",["campagnes"]],["Ressources",["formation"]],["Compte",["parametres"]]];
 /* Onglets fusionnés : le calendrier clients vit dans l’agenda, le montage dans les tâches. */
 const MERGED = { clients: ["agenda","agHub"] };
 /* Pages par défaut d’un compte sans réglage par prénom. Le serveur applique les mêmes limites aux données. */
@@ -41,7 +41,7 @@ const ROLE_VIEWS = {
 const HIDDEN = ["finance","chalet","focus"]; // pages supprimées le 14/11/2026 (Matis)
 const canSee = k0 => { if (k0 === "reels" || k0 === "atelier") return canSee0("montage") || canSee0("publications"); const k = k0 === "depot" ? "publications" : k0; return canSee0(k); };
 const canSee0 = k => HIDDEN.includes(k) ? false : !S.role || S.role === "owner" || (Array.isArray(S.views) ? S.views : ["accueil","parametres"].concat(ROLE_VIEWS[S.role] || [])).includes(k);
-const COLLS = ["events","tasks","commercial","campaigns","rushes","publications","clients","cevents","keydates","posts","edtodo","meta","messages","formations","msheets","idees","pilotage","ca","finance","strategies","shoots","vrooms","cnotes"];
+const COLLS = ["events","tasks","commercial","campaigns","rushes","publications","clients","cevents","keydates","posts","edtodo","meta","messages","formations","msheets","idees","pilotage","ca","finance","strategies","shoots","vrooms","cnotes","retours"];
 const DUO = ["Matis","Gabriel"];
 
 /* ---------- Outils ---------- */
@@ -3652,6 +3652,38 @@ async function fiReprise(){
       try { const x = await GC.api("POST","/api/g-fiches/reprise", { confirme: "oui" }); closeModal(); toast("Reprise faite : " + x.resume.fichesCreees + " fiches créées. Copie de sécurité : " + x.copie + "."); } catch(e){ toast(e.message); go.disabled = false; go.textContent = "Lancer la reprise"; } });
     act.appendChild(go); m.appendChild(act); }); }
 const ID_SEL = new Set();
+/* Retours clients (Matis, 06/12/2026) : refus et demandes de modification envoyés par les clients depuis leur espace,
+   avec l’état du report dans Metricool. « Traité » quand la correction est faite et renvoyée au client. */
+const retourAReporter = r => /^à /.test(String(r.metricool || ""));
+const retoursATraiter = () => (S.d.retours || []).filter(r => !r.traite && (r.statut !== "ok" || retourAReporter(r)));
+function vRetours(root){
+  const all = (S.d.retours || []).slice().sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  const mode = S.ui.rtMode === "tout" ? "tout" : "afaire";
+  root.appendChild(head("Retours clients", "Les refus et les demandes de modification envoyés par les clients depuis leur espace. Marque « Traité » quand la correction est faite et renvoyée au client."));
+  const fl = el("div","filters"); fl.appendChild(segm([["afaire","À traiter (" + retoursATraiter().length + ")"],["tout","Tout l’historique"]], mode, v => { S.ui.rtMode = v; remember(); render(); })); root.appendChild(fl);
+  const list = mode === "tout" ? all : retoursATraiter().sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  if (!list.length){ root.appendChild(el("p","empty", mode === "tout" ? "Aucune décision de client pour l’instant." : "Rien à traiter. Les demandes de modification des clients arrivent ici.")); return; }
+  const g = el("div","id-grid");
+  list.forEach(r => {
+    const c = el("article","id-card" + (r.traite ? "" : " new"));
+    const h = el("header","id-h"); h.append(avatarEl(r.client || "", 34, { src: "", color: colorOf(r.client || ""), soft: true }));
+    const t = el("div","id-ht"); t.append(el("b", null, r.client || "Client"), el("small", null, (r.qui ? r.qui + ", " : "") + waTime(r.at)));
+    const lab = r.statut === "ok" ? "Validée" : r.statut === "no" ? "Refusée" : "Modification demandée";
+    h.append(t, el("span","pill" + (r.statut === "ok" ? " l1" : ""), lab)); c.appendChild(h);
+    if (r.titre) c.appendChild(el("p","id-tx fi-t", r.titre));
+    if (r.date) c.appendChild(el("p","note", "Publication prévue le " + (isISO(String(r.date).slice(0, 10)) ? fmtD(String(r.date).slice(0, 10)) + (String(r.date).length > 11 ? " à " + String(r.date).slice(11, 16).replace(":", " h ") : "") : r.date)));
+    if (r.note) c.appendChild(el("p","id-tx", "« " + r.note + " »"));
+    if (retourAReporter(r)) c.appendChild(el("p","note rt-warn", "À reporter dans Metricool : " + String(r.metricool).replace(/^à reporter : |^à programmer : /, "")));
+    else if (r.metricool === "reporté") c.appendChild(el("p","note", "Reporté dans Metricool."));
+    else if (r.metricool === "programmée") c.appendChild(el("p","note", "Programmée dans Metricool."));
+    if (r.traite) c.appendChild(el("p","note", "Traité" + (r.traitePar ? " par " + r.traitePar : "") + (r.traiteAt ? ", " + waTime(r.traiteAt) : "")));
+    const a = el("div","id-acts");
+    const b = r.traite ? btn("Rouvrir","sm", () => patch("retours", r.id, { traite: false, traitePar: "", traiteAt: "" })) : btn("Traité","sm lemon", () => patch("retours", r.id, { traite: true, traitePar: S.me || "", traiteAt: new Date().toISOString() }));
+    b.disabled = !writable(); a.appendChild(b); c.appendChild(a); g.appendChild(c);
+  });
+  root.appendChild(g);
+}
+
 function vIdees(root){
   const me = S.me || "Gabriel", all = (S.d.idees || []).slice().sort((a, b) => (b.at || "").localeCompare(a.at || ""));
   const names = [...new Set(all.map(i => i.client).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
@@ -4565,7 +4597,7 @@ function esNotesView(root, c){
   const g = el("div","es-notes"); ns.forEach(n => g.appendChild(esNoteEl(n, false))); root.appendChild(g);
 }
 
-const RENDER = {espaces:vEspaces, strategie:vStrategie, fiches:vFiches, parametres:vParametres, accueil:vAccueil, agenda:vAgendaHub, taches:vTachesHub, commercial:vCommercial, campagnes:vMeta, montage:vMontage, tournage:vTournage, publications:vPublications, depot:vDepot, reels:vReels, atelier:vAtelier, clients:vClients, messagerie:vMessagerie, vocal:vVocal, formation:vFormation, idees:vIdees};
+const RENDER = {espaces:vEspaces, strategie:vStrategie, fiches:vFiches, parametres:vParametres, accueil:vAccueil, agenda:vAgendaHub, taches:vTachesHub, commercial:vCommercial, campagnes:vMeta, montage:vMontage, tournage:vTournage, publications:vPublications, depot:vDepot, reels:vReels, atelier:vAtelier, clients:vClients, messagerie:vMessagerie, vocal:vVocal, formation:vFormation, idees:vIdees, retours:vRetours};
 /* Chargement progressif : des blocs gris qui respirent à la place de « Chargement… » */
 function skeleton(n){ const w = el("div","sk-wrap"); w.setAttribute("aria-busy","true"); w.setAttribute("aria-label","Chargement");
   if (!n){ const t = el("div","sk sk-bar"); w.appendChild(t); n = 7; }
@@ -4613,6 +4645,7 @@ function go(v){ if (BK_PENDING){ BK_PENDING.then(() => go(v)); return; } if (MER
 function fromHash(){ let h = (location.hash||"").replace("#",""); if (h === "espaces") S.ui.esClient = ""; else if (h.startsWith("espaces/")){ try { S.ui.esClient = decodeURIComponent(h.slice(8)); } catch(e){} h = "espaces"; } if (h === "editorial"){ S.ui.agClient = AGENCE; if (!S.ui.agLayers.includes("posts")) S.ui.agLayers = S.ui.agLayers.concat("posts"); h = "agenda"; } if (MERGED[h] && canSee(h)){ S.ui[MERGED[h][1]] = h; h = MERGED[h][0]; } S.view = RENDER[h] && canSee(h) ? h : "accueil"; }
 window.addEventListener("hashchange", () => { LAST_HASH = location.hash; const go = () => { fromHash(); render(); window.scrollTo(0,0); }; if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches && !matchMedia("(max-width:640px)").matches) document.startViewTransition(go); else go(); });
 const ICONS = {
+  retours:'<path d="M4.5 6.5A2 2 0 0 1 6.5 4.5h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4.5 3.5v-3.5a2 2 0 0 1-1-1.7z"/><path d="M12 7.8v4M12 14.6v.01"/>',
   finance:'<rect x="3.5" y="6" width="17" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 9v.01M17.5 15v.01"/>',
   chalet:'<path d="M3 19.5h18M5 19.5V11l7-6.5 7 6.5v8.5"/><path d="M10 19.5v-5h4v5M2.5 12.5 12 4l9.5 8.5"/>',
   espaces:'<rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="12" cy="10" r="2.8"/><path d="M7.2 17c.8-2 2.6-3.1 4.8-3.1s4 1.1 4.8 3.1"/>',
@@ -4638,12 +4671,12 @@ const ICONS = {
   idees:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
   focus:'<path d="M12 21c-3.6 0-6.5-2.6-6.5-6.2 0-3.4 2.6-5.2 3.6-8.3.9 1.4 1.4 2.7 1.4 4 1.3-1.1 2.3-3.2 2.1-6 3 2.4 5.9 6 5.9 10.3 0 3.6-2.9 6.2-6.5 6.2z"/><path d="M12 21c-1.6 0-2.8-1.2-2.8-2.8 0-1.7 1.6-2.6 2.8-4.2 1.2 1.6 2.8 2.5 2.8 4.2 0 1.6-1.2 2.8-2.8 2.8z"/>'
 };
-const SHORT = {espaces:"Espaces clients", finance:"Finance", strategie:"Stratégie", chalet:"Chalet", fiches:"Tableau clients", parametres:"Paramètres", accueil:"Accueil", agenda:"Agenda", taches:"Tâches", commercial:"Commercial", campagnes:"Campagnes", depot:"Dépôt", reels:"Réels finis", atelier:"Atelier", montage:"Rushs", tournage:"Tournage", publications:"Publications", clients:"Calendrier clients", messagerie:"Messagerie", vocal:"Vocal", formation:"Formation", idees:"Idées", focus:"Focus"};
+const SHORT = {retours:"Retours clients", espaces:"Espaces clients", finance:"Finance", strategie:"Stratégie", chalet:"Chalet", fiches:"Tableau clients", parametres:"Paramètres", accueil:"Accueil", agenda:"Agenda", taches:"Tâches", commercial:"Commercial", campagnes:"Campagnes", depot:"Dépôt", reels:"Réels finis", atelier:"Atelier", montage:"Rushs", tournage:"Tournage", publications:"Publications", clients:"Calendrier clients", messagerie:"Messagerie", vocal:"Vocal", formation:"Formation", idees:"Idées", focus:"Focus"};
 const MOBILE_MAIN = ["accueil","agenda","taches","messagerie"];
 const ico = k => { const s = document.createElementNS("http://www.w3.org/2000/svg","svg"); s.setAttribute("viewBox","0 0 24 24"); s.setAttribute("aria-hidden","true"); s.classList.add("ico"); s.innerHTML = ICONS[k] || ""; return s; };
 function renderTabs(){
   const me = S.me || "Gabriel";
-  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => t.who === me).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !ideaVue(i, me)).length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
+  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => t.who === me).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !ideaVue(i, me)).length, retours: retoursATraiter().length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
   try { const n = badge.messagerie || 0; if (navigator.setAppBadge) { n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } } catch(e){}
   const link = k => { const a = el("a"); a.href = "#"+k; a.appendChild(ico(k)); a.appendChild(el("span","lb", SHORT[k])); if (k === S.view) a.setAttribute("aria-current","page"); if (badge[k]) a.appendChild(el("span","n",String(badge[k]))); return a; };
   const n = $("#tabs"); n.textContent = "";
@@ -5433,7 +5466,7 @@ function pmEquipe(w){
 }
 /* Pages par rôle : un interrupteur par page et par rôle. Le serveur applique les mêmes règles aux données. */
 const PAGE_LIST = [["agenda","Agenda"],["taches","Tâches"],["messagerie","Messagerie"],["vocal","Vocal"],["focus","Focus"],["clients","Calendrier clients"],["montage","Rushs"],["tournage","Feuilles de tournage"],
-  ["fiches","Tableau clients"],["espaces","Espaces clients"],["strategie","Stratégie"],["commercial","Commercial"],["publications","Publications"],["idees","Idées"],["campagnes","Campagnes Meta"],["formation","Formation"]];
+  ["fiches","Tableau clients"],["espaces","Espaces clients"],["retours","Retours clients"],["strategie","Stratégie"],["commercial","Commercial"],["publications","Publications"],["idees","Idées"],["campagnes","Campagnes Meta"],["formation","Formation"]];
 function swEl(on, fn, label, locked){ const l = el("label","sw" + (locked ? " locked" : "")); const i = el("input"); i.type = "checkbox"; i.checked = !!on; i.disabled = !!locked || !writable(); i.setAttribute("aria-label", label); i.onchange = () => fn(i.checked); l.append(i, el("span")); return l; }
 async function loadAccess(){ try { S.access = await GC.api("GET","/api/g-access"); } catch(e){ S.access = { roles: {}, people: {} }; } render(); }
 async function saveAccess(msg){ try { await GC.api("PUT","/api/g-access", { roles: S.access.roles, people: S.access.people }); if (msg) toast(msg); } catch(e){ toast(e.message); loadAccess(); } }

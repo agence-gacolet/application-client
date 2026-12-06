@@ -137,12 +137,13 @@ function reviewOf(p) {
 async function reviewDecision(blogId, mcId, review, status, note) {
   const tok = process.env.METRICOOL_USER_TOKEN; if (!tok || !blogId || !review || !review.uuid) return false;
   const id = String(mcId).replace(/^mc/, ""), q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" });
-  let ok = true;
+  let ok = true; reviewDecision.erreur = "";
+  if (!(review.reviewers || []).length) { reviewDecision.erreur = "aucun relecteur dans Metricool"; return false; }
   for (const reviewerId of review.reviewers) {
     const body = { postUuid: review.uuid, reviewerId, status: status === "ok" ? "approved" : "rejected" };
     if (status !== "ok" && note) body.noteContent = String(note).slice(0, 2000);
     const r = await appel(BASE + "/v2/scheduler/posts/" + id + "/approvals?" + q, { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!r.ok) { ok = false; console.error("Metricool approbation", id, r.status, (await r.text()).slice(0, 300)); }
+    if (!r.ok) { ok = false; const t = (await r.text()).slice(0, 300); reviewDecision.erreur = r.status + " " + t; console.error("Metricool approbation", id, r.status, t); }
   }
   forget(blogId); return ok;
 }

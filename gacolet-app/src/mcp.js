@@ -134,6 +134,17 @@ button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;backg
         if (!d.date) throw new Error("Date obligatoire.");
         const r = await api(req, "POST", "/api/g/events", { data: d }); return { ok: true, id: r.id, evenement: d };
       } },
+    { name: "envoyer_message", description: "Envoie un message privé dans la messagerie de l'appli, au nom du compte connecté, à une personne de l'équipe (prénom donné par qui_suis_je). Texte brut sans mise en forme (pas de **, de # ni de >), retours à la ligne et tirets de liste gardés, 12 000 caractères au plus. Jamais à un client.",
+      inputSchema: { type: "object", properties: { a: { type: "string", description: "prénom du destinataire (ex. Clara)" }, texte: { type: "string" } }, required: ["a", "texte"] },
+      run: async (req, a) => {
+        const me = req.mcpUser.name, r = await api(req, "GET", "/api/g-me"), equipe = (r.team || []).map(t => t.name);
+        const dest = equipe.find(n => n.toLowerCase() === S(a.a, 80).toLowerCase()) || equipe.find(n => n.split(" ")[0].toLowerCase() === S(a.a, 80).toLowerCase());
+        if (!dest) throw new Error("Destinataire inconnu. Équipe : " + equipe.join(", ") + ".");
+        if (dest === me) throw new Error("Impossible de s'écrire à soi-même.");
+        const texte = String(a.texte == null ? "" : a.texte).replace(/\r\n/g, "\n").trim().slice(0, 12000); if (!texte) throw new Error("Texte vide.");
+        const d = { ch: "dm:" + [me, dest].sort().join("|"), who: me, text: texte, at: new Date().toISOString() };
+        const w = await api(req, "POST", "/api/g/messages", { data: d }); return { ok: true, id: w.id, a: dest, de: me, caracteres: texte.length };
+      } },
     { name: "modifier", description: "Modifie des champs d'un élément existant (id donné par « lister »). Tâches : who, title, client, date, done (true/false), pole, postDate, note. Agenda : date, time, type, title, client, who (liste), place, note, status.",
       inputSchema: { type: "object", properties: { collection: { type: "string", enum: COLS_LIBRES }, id: { type: "string" }, champs: { type: "object", description: "seulement les champs à changer" } }, required: ["collection", "id", "champs"] },
       run: async (req, a) => {
