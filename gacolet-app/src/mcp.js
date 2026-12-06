@@ -12,7 +12,7 @@ const MOTS = [["50", /\bmeta\b|campagne|publicit|formulaire|\bpub\b|\bads?\b/i],
   ["20", /tournage|montage|monter|rush|r[ée]el|vid[ée]o|photo|sous-titre|d[ée]rush|export|edit\b/i],
   ["10", /strat[ée]gie|ligne [ée]ditoriale|audit/i]];
 const poleDe = t => (MOTS.find(([, r]) => r.test(t)) || ["00"])[0];
-const COLS_LIBRES = ["events", "tasks", "commercial", "campaigns", "rushes", "publications", "clients", "cevents", "keydates", "posts", "edtodo", "meta", "messages", "formations", "idees", "pilotage", "ca", "finance", "strategies", "shoots"];
+const COLS_LIBRES = ["events", "tasks", "commercial", "campaigns", "rushes", "publications", "clients", "cevents", "keydates", "posts", "edtodo", "meta", "messages", "formations", "idees", "pilotage", "ca", "finance", "strategies", "shoots", "retours"];
 
 module.exports = function mcp({ app, wrap, db, ensure, who, checkPw, makeToken, sign, eq }) {
   const base = req => (String(req.get("x-forwarded-proto") || req.protocol).split(",")[0].trim()) + "://" + req.get("host");
