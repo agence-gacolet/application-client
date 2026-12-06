@@ -338,6 +338,87 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
       B.temps.push(Date.now() - t0); B.faits++; } };
     Promise.all(Array.from({ length: par }, un)).then(() => { B.fin = new Date().toISOString(); }).catch(() => { B.fin = new Date().toISOString(); });
   }));
+  // Banc d'essai des décisions (Matis, 06/12/2026 : « tester aussi le fait qu'ils valident ou demandent des modifs »,
+  // « sur la marque Gabriel Nicolet, semaine prochaine pour ne rien poster par erreur, en retirant tout après ») :
+  // 1. crée des brouillons « à valider » datés du 11 et 12/12 sur la seule marque Gabriel, comme le Dépôt ;
+  // 2. rejoue n décisions (validé / modification) par paquets simultanés, avec le même circuit que /api/decision
+  //    (enregistrement, lecture du planning, passage du brouillon en programmé), sans message ni notification ;
+  // 3. supprime toutes les publications d'essai et les décisions d'essai, puis vérifie qu'il n'en reste aucune.
+  //    Si Metricool refuse la suppression, la publication repasse en brouillon (un brouillon ne part jamais) et elle est signalée.
+  const BLOG_ESSAI = "6875110", TEXTE_ESSAI = "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER";
+  let BANCD = null;
+  async function nettoieEssai(B) {
+    const M = require("./metricool"), ids = (B && B.ids) || ((await current("_essai", "decisions")) || {}).ids || [];
+    const reste = [];
+    for (const id of ids) {
+      try { await mc("DELETE", "/v2/scheduler/posts/" + id, { blogId: BLOG_ESSAI }); }
+      catch (e) { try { const d0 = new Date("2026-12-09T12:00:00"), d1 = new Date("2026-12-14T12:00:00"), iso = d => d.toISOString().slice(0, 19);
+        const j = await mc("GET", "/v2/scheduler/posts", { blogId: BLOG_ESSAI, start: iso(d0), end: iso(d1), timezone: "Europe/Paris" }), arr = Array.isArray(j) ? j : (j && j.data) || [], pst = arr.find(x => String(x.id) === String(id));
+        if (pst) { await mc("PUT", "/v2/scheduler/posts/" + id, { blogId: BLOG_ESSAI }, Object.assign({}, pst, { draft: true })); reste.push(String(id)); } } catch (e2) { reste.push(String(id)); } }
+      try { await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", ["mc" + id]); } catch (e) {}
+      try { await db.run("DELETE FROM decisions WHERE post_id = ? AND post_title = ?", ["mc" + id, "Essai automatique"]); } catch (e) {}
+    }
+    M.forget(BLOG_ESSAI);
+    // Contrôle : plus aucune publication d'essai dans la marque
+    try { const j = await mc("GET", "/v2/scheduler/posts", { blogId: BLOG_ESSAI, start: "2026-12-07T00:00:00", end: "2026-12-20T23:59:59", timezone: "Europe/Paris" }), arr = Array.isArray(j) ? j : (j && j.data) || [];
+      arr.filter(x => String(x.text || "").startsWith(TEXTE_ESSAI)).forEach(x => { if (!reste.includes(String(x.id))) reste.push(String(x.id)); }); } catch (e) {}
+    await put("_essai", "decisions", { ids: reste, at: new Date().toISOString() });
+    return reste;
+  }
+  // Serveur redémarré pendant un essai : nettoyage au démarrage
+  setTimeout(async () => { try { const e = await current("_essai", "decisions"); if (e && (e.ids || []).length) await nettoieEssai(null); } catch (e) {} }, 90000).unref();
+
+  app.post("/api/g-essai-decisions", auth, wrap(async (req, res) => {
+    if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
+    if (BANCD && !BANCD.fin) return res.json({ deja: true });
+    const n = Math.min(Math.max(Number(req.body && req.body.n) || 300, 1), 500), par = Math.min(Math.max(Number(req.body && req.body.par) || 10, 1), 30), nb = Math.min(Math.max(Number(req.body && req.body.posts) || 20, 1), 40);
+    const M = require("./metricool"), base = (req.get("x-forwarded-proto") || req.protocol) + "://" + req.get("host");
+    const nets = (await netsOf(BLOG_ESSAI)).filter(x => x === "instagram" || x === "facebook");
+    const cl = await db.one("SELECT id FROM clients WHERE metricool_blog_id = ?", [BLOG_ESSAI]).catch(() => null);
+    BANCD = { etape: "création", n, par, posts: nb, crees: 0, ids: [], faits: 0, ok: 0, programmes: 0, erreurs: {}, temps: [], creation_ms: [], debut: new Date().toISOString(), fin: "", restes: null };
+    res.json({ lance: true, n, par, posts: nb, reseaux: nets });
+    const B = BANCD, err = e => { const m = String(e.message || e).slice(0, 90); B.erreurs[m] = (B.erreurs[m] || 0) + 1; };
+    try {
+      for (let i = 0; i < nb; i++) {
+        const jour = i % 2 ? "2026-12-12" : "2026-12-11", h = String(10 + (i % 10)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00");
+        const info = { publicationDate: { dateTime: jour + "T" + h + ":00", timezone: "Europe/Paris" }, text: TEXTE_ESSAI + " " + (i + 1), providers: nets.map(network => ({ network })),
+          media: [base + "/icon-512.png"], autoPublish: true, draft: true, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] } };
+        if (nets.includes("instagram")) info.instagramData = { type: "POST", showReelOnFeed: true };
+        if (nets.includes("facebook")) info.facebookData = { type: "POST" };
+        const t0 = Date.now();
+        try { const r = await mc("POST", "/v2/scheduler/posts", { blogId: BLOG_ESSAI }, info), id = r && (r.id || (r.data && r.data.id));
+          if (id) { B.ids.push(String(id)); B.crees++; await put("_prodrev", "mc" + id, { blog: BLOG_ESSAI, client: "Essai", at: new Date().toISOString() }); await put("_essai", "decisions", { ids: B.ids, at: new Date().toISOString() }); } }
+        catch (e) { err(e); }
+        B.creation_ms.push(Date.now() - t0);
+      }
+      M.forget(BLOG_ESSAI);
+      B.etape = "décisions";
+      const posts = B.ids.map((id, i) => ({ id, date: i % 2 ? "2026-12-12" : "2026-12-11" }));
+      let k = 0;
+      const un = async () => { while (k < n && posts.length) { const i = k++, p = posts[i % posts.length], statut = i % 3 === 2 ? "mod" : "ok", pid = "mc" + p.id, t0 = Date.now();
+        try {
+          if (cl) await db.run("INSERT INTO decisions (client_id, post_id, post_title, post_date, status, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)", [cl.id, pid, "Essai automatique", p.date, statut, statut === "mod" ? "Essai : changer le texte" : "", 0, new Date().toISOString()]);
+          const vu = (await M.fetchScheduled(BLOG_ESSAI)).find(x => x.id === pid);
+          if (vu && vu.review) await M.reviewDecision(BLOG_ESSAI, pid, vu.review, statut, "Essai");
+          if (statut === "ok") { const rv = await db.one("SELECT data FROM docs WHERE col = '_prodrev' AND id = ? AND deleted = 0", [pid]);
+            if (rv) { const ok = await M.publishDraft(BLOG_ESSAI, pid, p.date); if (ok) { B.programmes++; await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [pid]); } } }
+          B.ok++;
+        } catch (e) { err(e); }
+        B.temps.push(Date.now() - t0); B.faits++; } };
+      await Promise.all(Array.from({ length: par }, un));
+    } catch (e) { err(e); }
+    B.etape = "nettoyage";
+    try { B.restes = await nettoieEssai(B); } catch (e) { err(e); B.restes = B.ids; }
+    B.etape = "fini"; B.fin = new Date().toISOString();
+  }));
+  app.get("/api/g-essai-decisions", auth, wrap(async (req, res) => {
+    if (!BANCD) return res.json({ rien: true });
+    const t = [...BANCD.temps].sort((x, y) => x - y), q = p => t.length ? t[Math.min(t.length - 1, Math.floor(p * t.length))] : 0, c = BANCD.creation_ms;
+    res.json({ etape: BANCD.etape, publications_creees: BANCD.crees + "/" + BANCD.posts, creation_moyenne_ms: c.length ? Math.round(c.reduce((a, b) => a + b, 0) / c.length) : 0,
+      decisions: BANCD.faits + "/" + BANCD.n, reussies: BANCD.ok, passees_en_programme: BANCD.programmes, erreurs: BANCD.erreurs,
+      median_ms: q(0.5), p95_ms: q(0.95), pire_ms: t[t.length - 1] || 0, restes_apres_nettoyage: BANCD.restes, duree_s: Math.round(((BANCD.fin ? new Date(BANCD.fin) : new Date()) - new Date(BANCD.debut)) / 1000) });
+  }));
+
   app.get("/api/g-essai-metricool", auth, wrap(async (req, res) => {
     if (!BANC) return res.json({ rien: true });
     const t = [...BANC.temps].sort((x, y) => x - y), q = p => t.length ? t[Math.min(t.length - 1, Math.floor(p * t.length))] : 0;
