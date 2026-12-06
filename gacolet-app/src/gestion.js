@@ -1506,7 +1506,7 @@ module.exports = function (app, { db, wrap, root }) {
   app.get("/api/g-mc-probe", auth, ownerOnly, wrap(async (req, res) => {
     const pth = String(req.query.path || ""); if (!/^\/v2\/analytics\/[a-z0-9/_-]+$/i.test(pth)) return res.status(400).json({ error: "Chemin refusé." });
     const q = new URLSearchParams(); Object.entries(req.query).forEach(([k, v]) => { if (k !== "path") q.set(k, String(v)); }); if (!q.has("userId")) q.set("userId", process.env.METRICOOL_USER_ID || "4634230");
-    const r = await fetch("https://app.metricool.com/api" + pth + "?" + q, { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN || "", Accept: "application/json" } });
+    const r = await require("./metricool").appel("https://app.metricool.com/api" + pth + "?" + q, { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN || "", Accept: "application/json" } });
     const t = await r.text(); res.status(200).json({ status: r.status, body: t.slice(0, 60000) });
   }));
   const bilanId = (cid, m) => "c" + cid + "-" + m;
@@ -1891,7 +1891,7 @@ module.exports = function (app, { db, wrap, root }) {
     // Client sans marque dans le plan : retrouvée seule (code client relié, sinon marque Metricool du même nom), pour qu'un nouveau client ne reste jamais à zéro
     const nz = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\b(l|la|le|les)\b/g, " ").replace(/\s+/g, " ").trim();
     if (plan.some(c => !c.blogId)) { let brands = pubBrands.list;
-      if (Date.now() - pubBrands.at > 600000) { try { const r = await fetch("https://app.metricool.com/api/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": token, Accept: "application/json" } });
+      if (Date.now() - pubBrands.at > 600000) { try { const r = await require("./metricool").appel("https://app.metricool.com/api/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": token, Accept: "application/json" } });
         const j = r.ok ? await r.json() : null, arr = Array.isArray(j) ? j : (j && j.data) || []; if (arr.length) { brands = arr.filter(b => b && b.id && !b.deleted).map(b => ({ n: nz(b.label || b.title), id: String(b.id) })); pubBrands = { at: Date.now(), list: brands }; } } catch (e) {} }
       for (const c of plan.filter(c => !c.blogId)) { const k = nz(c.client); let id = "";
         try { const cl = (await db.all("SELECT name, metricool_blog_id FROM clients WHERE metricool_blog_id <> ''")).find(x => nz(x.name) === k); if (cl) id = String(cl.metricool_blog_id); } catch (e) {}
@@ -1899,7 +1899,7 @@ module.exports = function (app, { db, wrap, root }) {
         c.blogId = id; } }
     const one = async c => { const out = Object.assign({}, c, { statDone: 0, statSched: 0, vidDone: 0, vidSched: 0, next: "", err: "", items: [] }); if (!c.blogId) { out.err = "pas de marque Metricool"; return out; }
       try { const q = new URLSearchParams({ blogId: c.blogId, userId, start: mk + "-01T00:00:00", end: mk + "-" + String(last).padStart(2, "0") + "T23:59:59", timezone: "Europe/Paris" });
-        const r = await fetch("https://app.metricool.com/api/v2/scheduler/posts?" + q, { headers: { "X-Mc-Auth": token, Accept: "application/json" } }); if (!r.ok) { out.err = "Metricool " + r.status; return out; }
+        const r = await require("./metricool").appel("https://app.metricool.com/api/v2/scheduler/posts?" + q, { headers: { "X-Mc-Auth": token, Accept: "application/json" } }); if (!r.ok) { out.err = "Metricool " + r.status; return out; }
         const j = await r.json(), arr = Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : [];
         // Une même publication est souvent créée une fois par réseau dans Metricool : on ne compte que le réseau principal (Instagram, sinon Facebook)
         const posts = arr.filter(p => !p.draft && !((p.instagramData || {}).type === "STORY" || (p.facebookData || {}).type === "STORY"));
@@ -1938,7 +1938,7 @@ module.exports = function (app, { db, wrap, root }) {
     const blogId = process.env.METRICOOL_GAB_BLOG_ID || "6875110", userId = process.env.METRICOOL_GAB_USER_ID || process.env.METRICOOL_USER_ID || "4634230";
     const day = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }), now = new Date(), from = new Date(now.getTime() - 7 * 864e5);
     const q = new URLSearchParams({ from: day(from) + "T00:00:00", to: day(now) + "T23:59:59", timezone: "Europe/Paris", blogId, userId });
-    const get = async path => { try { const r = await fetch("https://app.metricool.com/api" + path + "?" + q, { headers: { "X-Mc-Auth": token, Accept: "application/json" } }); if (!r.ok) return null; const j = await r.json(); return Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : []; } catch (e) { return null; } };
+    const get = async path => { try { const r = await require("./metricool").appel("https://app.metricool.com/api" + path + "?" + q, { headers: { "X-Mc-Auth": token, Accept: "application/json" } }); if (!r.ok) return null; const j = await r.json(); return Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : []; } catch (e) { return null; } };
     const dateOf = x => { const v = (x.publishedAt && (x.publishedAt.dateTime || x.publishedAt)) || x.publicationDate && x.publicationDate.dateTime || x.published || x.date || x.timestamp || x.created || ""; if (typeof v === "number") return day(new Date(v > 1e12 ? v : v * 1000)); return String(v).slice(0, 10); };
     const [reels, stories] = await Promise.all([get("/v2/analytics/reels/instagram"), get("/v2/analytics/stories/instagram")]);
     if (!reels && !stories) return res.json({ ok: false, reason: "api" });
@@ -1961,7 +1961,7 @@ module.exports = function (app, { db, wrap, root }) {
     const tok = String((req.body || {}).token || "").trim();
     if (!/^[A-Za-z0-9_\-.]{10,300}$/.test(tok)) return res.status(400).json({ error: "Cette clé ne ressemble pas à une clé Metricool." });
     try { const q = new URLSearchParams({ blogId: "6874994", userId: process.env.METRICOOL_USER_ID || "4634230", start: "2026-11-01T00:00:00", end: "2026-11-02T23:59:59", timezone: "Europe/Paris" });
-      const r = await fetch("https://app.metricool.com/api/v2/scheduler/posts?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } });
+      const r = await require("./metricool").appel("https://app.metricool.com/api/v2/scheduler/posts?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } });
       if (r.status === 401 || r.status === 403) return res.status(400).json({ error: "Metricool refuse cette clé (" + r.status + "). Vérifie qu'elle est complète." });
     } catch (e) { /* Metricool injoignable : on enregistre quand même */ }
     const ENV = path.join(root, ".env"); let txt = ""; try { txt = fs.readFileSync(ENV, "utf8"); } catch (e) {}

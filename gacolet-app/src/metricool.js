@@ -9,6 +9,18 @@ const path = require("path");
 
 const BASE = "https://app.metricool.com/api";
 const PATH_SCHEDULED = "/v2/scheduler/posts";
+// Metricool limite le nombre de demandes (réponse 429) : chaque appel réessaie tout seul, en attendant le délai qu'il indique
+// (ou 1, 2, 4, 8 s), au plus 5 fois. Test du 06/12/2026 : 4 créations et toutes les suppressions refusées sans ça.
+async function appel(url, opts) {
+  let r;
+  for (let n = 0; n < 6; n++) {
+    r = await fetch(url, opts);
+    if (r.status !== 429 && r.status !== 503) return r;
+    const ra = Number(r.headers.get("retry-after")), att = ra > 0 ? Math.min(ra * 1000, 20000) : Math.min(1000 * 2 ** n, 16000);
+    await new Promise(ok => setTimeout(ok, att + Math.floor(Math.random() * 300)));
+  }
+  return r;
+}
 const CACHE_MS = 15 * 1000; // 15 s : ce qui est ajouté ou supprimé dans Metricool se voit presque tout de suite chez le client
 const cache = new Map();
 
@@ -34,7 +46,7 @@ async function fetchScheduled(blogId, days = 14) {
       blogId, userId: process.env.METRICOOL_USER_ID || "",
       start: isoDay(from), end: isoDay(to, true), timezone: "Europe/Paris",
     });
-    const res = await fetch(BASE + PATH_SCHEDULED + "?" + q, {
+    const res = await appel(BASE + PATH_SCHEDULED + "?" + q, {
       headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" },
     });
     if (!res.ok) throw new Error("Metricool " + res.status);
@@ -87,7 +99,7 @@ async function fetchMonth(blogId, month) {
   else {
     let a, b; if (rng) { a = rng[0]; b = rng[1]; } else { const [y, m] = month.split("-").map(Number); a = month + "-01"; b = month + "-" + String(new Date(y, m, 0).getDate()).padStart(2, "0"); }
     const q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "", start: a + "T00:00:00", end: b + "T23:59:59", timezone: "Europe/Paris" });
-    const res = await fetch(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" } });
+    const res = await appel(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" } });
     if (!res.ok) throw new Error("Metricool " + res.status);
     raw = await res.json();
   }
@@ -105,14 +117,14 @@ async function fetchBrands() {
   if (!process.env.METRICOOL_USER_TOKEN) return [];
   if (Date.now() - brandsCache.at < 600000 && brandsCache.list.length) return brandsCache.list;
   try {
-    const r = await fetch(BASE + "/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" } });
+    const r = await appel(BASE + "/admin/simpleProfiles?userId=" + (process.env.METRICOOL_USER_ID || "4634230"), { headers: { "X-Mc-Auth": process.env.METRICOOL_USER_TOKEN, Accept: "application/json" } });
     const j = r.ok ? await r.json() : null, arr = Array.isArray(j) ? j : (j && j.data) || [];
     const list = arr.filter(b => b && b.id && !b.deleted).map(b => ({ blog: String(b.id), name: String(b.label || b.title || "").trim() })).filter(b => b.name);
     if (list.length) brandsCache = { at: Date.now(), list };
   } catch (e) {}
   return brandsCache.list;
 }
-module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision, fetchBrands };
+module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision, fetchBrands, appel };
 
 // Publication envoyée « en vérification » dans Metricool : identifiants nécessaires pour l'approuver ou la refuser
 function reviewOf(p) {
@@ -129,7 +141,7 @@ async function reviewDecision(blogId, mcId, review, status, note) {
   for (const reviewerId of review.reviewers) {
     const body = { postUuid: review.uuid, reviewerId, status: status === "ok" ? "approved" : "rejected" };
     if (status !== "ok" && note) body.noteContent = String(note).slice(0, 2000);
-    const r = await fetch(BASE + "/v2/scheduler/posts/" + id + "/approvals?" + q, { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const r = await appel(BASE + "/v2/scheduler/posts/" + id + "/approvals?" + q, { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) { ok = false; console.error("Metricool approbation", id, r.status, (await r.text()).slice(0, 300)); }
   }
   forget(blogId); return ok;
@@ -141,11 +153,11 @@ async function publishDraft(blogId, mcId, day) {
   const id = String(mcId).replace(/^mc/, ""), d0 = new Date((day || new Date().toISOString().slice(0, 10)) + "T12:00:00"), d1 = new Date(d0);
   d0.setDate(d0.getDate() - 2); d1.setDate(d1.getDate() + 2);
   const q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "", start: isoDay(d0), end: isoDay(d1, true), timezone: "Europe/Paris" });
-  const r = await fetch(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } }); if (!r.ok) return false;
+  const r = await appel(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } }); if (!r.ok) return false;
   const j = await r.json(), arr = Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : [], p = arr.find(x => String(x.id) === id);
   if (!p || !p.draft) return false;
   const body = Object.assign({}, p, { draft: false });
-  const u = await fetch(BASE + PATH_SCHEDULED + "/" + id + "?" + new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" }), { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const u = await appel(BASE + PATH_SCHEDULED + "/" + id + "?" + new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" }), { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   cache.clear(); return u.ok;
 }
 

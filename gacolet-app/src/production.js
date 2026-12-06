@@ -32,7 +32,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
   const mc = async (method, path, q, body) => {
     const tok = process.env.METRICOOL_USER_TOKEN; if (!tok) throw Object.assign(new Error("La clé Metricool n’est pas sur le serveur."), { status: 400 });
     const qs = new URLSearchParams(Object.assign({ userId: process.env.METRICOOL_USER_ID || "4634230" }, q));
-    const r = await fetch("https://app.metricool.com/api" + path + "?" + qs, { method, headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const r = await require("./metricool").appel("https://app.metricool.com/api" + path + "?" + qs, { method, headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
     if (!r.ok) throw Object.assign(new Error("Metricool refuse (" + r.status + ") : " + String((j && (j.message || j.error)) || t).slice(0, 200)), { status: 502 });
     return j;
@@ -339,76 +339,106 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     Promise.all(Array.from({ length: par }, un)).then(() => { B.fin = new Date().toISOString(); }).catch(() => { B.fin = new Date().toISOString(); });
   }));
   // Banc d'essai des décisions (Matis, 06/12/2026 : « tester aussi le fait qu'ils valident ou demandent des modifs »,
-  // « sur la marque Gabriel Nicolet, semaine prochaine pour ne rien poster par erreur, en retirant tout après ») :
+  // « sur la marque Gabriel Nicolet, semaine prochaine pour ne rien poster par erreur, en retirant tout après »,
+  // puis « fiable et sans erreur ») :
   // 1. crée des brouillons « à valider » datés du 11 et 12/12 sur la seule marque Gabriel, comme le Dépôt ;
   // 2. rejoue n décisions (validé / modification) par paquets simultanés, avec le même circuit que /api/decision
   //    (enregistrement, lecture du planning, passage du brouillon en programmé), sans message ni notification ;
-  // 3. supprime toutes les publications d'essai et les décisions d'essai, puis vérifie qu'il n'en reste aucune.
-  //    Si Metricool refuse la suppression, la publication repasse en brouillon (un brouillon ne part jamais) et elle est signalée.
+  // 3. supprime les publications d'essai, retrouvées par leur texte (leur numéro change à chaque modification),
+  //    jusqu'à 3 passages, puis vérifie qu'il n'en reste aucune. Ce qui résiste repasse en brouillon (un brouillon ne part jamais).
+  // Mode « un » : une seule publication créée, lue puis supprimée, pour vérifier le circuit avant l'essai complet.
   const BLOG_ESSAI = "6875110", TEXTE_ESSAI = "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER";
+  const pause = ms => new Promise(ok => setTimeout(ok, ms));
   let BANCD = null;
-  async function nettoieEssai(B) {
-    const M = require("./metricool"), ids = (B && B.ids) || ((await current("_essai", "decisions")) || {}).ids || [];
-    const reste = [];
-    for (const id of ids) {
-      try { await mc("DELETE", "/v2/scheduler/posts/" + id, { blogId: BLOG_ESSAI }); }
-      catch (e) { try { const d0 = new Date("2026-12-09T12:00:00"), d1 = new Date("2026-12-14T12:00:00"), iso = d => d.toISOString().slice(0, 19);
-        const j = await mc("GET", "/v2/scheduler/posts", { blogId: BLOG_ESSAI, start: iso(d0), end: iso(d1), timezone: "Europe/Paris" }), arr = Array.isArray(j) ? j : (j && j.data) || [], pst = arr.find(x => String(x.id) === String(id));
-        if (pst) { await mc("PUT", "/v2/scheduler/posts/" + id, { blogId: BLOG_ESSAI }, Object.assign({}, pst, { draft: true })); reste.push(String(id)); } } catch (e2) { reste.push(String(id)); } }
-      try { await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", ["mc" + id]); } catch (e) {}
-      try { await db.run("DELETE FROM decisions WHERE post_id = ? AND post_title = ?", ["mc" + id, "Essai automatique"]); } catch (e) {}
-    }
-    M.forget(BLOG_ESSAI);
-    // Contrôle : plus aucune publication d'essai dans la marque
-    try { const j = await mc("GET", "/v2/scheduler/posts", { blogId: BLOG_ESSAI, start: "2026-12-07T00:00:00", end: "2026-12-20T23:59:59", timezone: "Europe/Paris" }), arr = Array.isArray(j) ? j : (j && j.data) || [];
-      arr.filter(x => String(x.text || "").startsWith(TEXTE_ESSAI)).forEach(x => { if (!reste.includes(String(x.id))) reste.push(String(x.id)); }); } catch (e) {}
-    await put("_essai", "decisions", { ids: reste, at: new Date().toISOString() });
-    return reste;
+  async function essaisPresents() {
+    const j = await mc("GET", "/v2/scheduler/posts", { blogId: BLOG_ESSAI, start: "2026-12-07T00:00:00", end: "2027-01-31T23:59:59", timezone: "Europe/Paris" });
+    return (Array.isArray(j) ? j : (j && j.data) || []).filter(x => String(x.text || "").startsWith(TEXTE_ESSAI));
   }
-  // Serveur redémarré pendant un essai : nettoyage au démarrage
-  setTimeout(async () => { try { const e = await current("_essai", "decisions"); if (e && (e.ids || []).length) await nettoieEssai(null); } catch (e) {} }, 90000).unref();
+  async function nettoieEssai() {
+    const journal = { supprimees: 0, refus: [], brouillon: 0 };
+    for (let passe = 0; passe < 3; passe++) {
+      const l = await essaisPresents(); if (!l.length) break;
+      for (const x of l) {
+        try { await mc("DELETE", "/v2/scheduler/posts/" + x.id, { blogId: BLOG_ESSAI }); journal.supprimees++; }
+        catch (e) { journal.refus.push(String(e.message || e).slice(0, 120)); }
+        await pause(300);
+      }
+      await pause(1500);
+    }
+    let restes = await essaisPresents();
+    for (const x of restes.filter(x => !x.draft)) {
+      try { await mc("PUT", "/v2/scheduler/posts/" + x.id, { blogId: BLOG_ESSAI }, Object.assign({}, x, { draft: true })); journal.brouillon++; } catch (e) { journal.refus.push("brouillon : " + String(e.message || e).slice(0, 100)); }
+    }
+    if (journal.brouillon) restes = await essaisPresents();
+    try { await db.run("DELETE FROM decisions WHERE post_title = ?", ["Essai automatique"]); } catch (e) {}
+    try { for (const r of await db.all("SELECT id, data FROM docs WHERE col = '_prodrev' AND deleted = 0")) { if (String(r.data || "").includes('"client":"Essai"')) await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [r.id]); } } catch (e) {}
+    require("./metricool").forget(BLOG_ESSAI);
+    return Object.assign(journal, { restes: restes.map(x => ({ id: String(x.id), texte: x.text, brouillon: !!x.draft, date: x.publicationDate && x.publicationDate.dateTime })) });
+  }
+  // Serveur redémarré pendant un essai : ménage au démarrage (une seule lecture si rien ne traîne)
+  setTimeout(async () => { try { if (process.env.METRICOOL_USER_TOKEN && (await essaisPresents()).length) await nettoieEssai(); } catch (e) { console.error("ménage des essais", e.message); } }, 90000).unref();
+
+  function infoEssai(base, nets, jour, h, k) {
+    const info = { publicationDate: { dateTime: jour + "T" + h + ":00", timezone: "Europe/Paris" }, text: TEXTE_ESSAI + " " + k, providers: nets.map(network => ({ network })),
+      media: [base + "/icon-512.png"], autoPublish: true, draft: true, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] } };
+    if (nets.includes("instagram")) info.instagramData = { type: "POST", showReelOnFeed: true };
+    if (nets.includes("facebook")) info.facebookData = { type: "POST" };
+    return info;
+  }
+
+  app.post("/api/g-essai-nettoyage", auth, wrap(async (req, res) => {
+    if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
+    res.json(await nettoieEssai());
+  }));
 
   app.post("/api/g-essai-decisions", auth, wrap(async (req, res) => {
     if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
     if (BANCD && !BANCD.fin) return res.json({ deja: true });
-    const n = Math.min(Math.max(Number(req.body && req.body.n) || 300, 1), 500), par = Math.min(Math.max(Number(req.body && req.body.par) || 10, 1), 30), nb = Math.min(Math.max(Number(req.body && req.body.posts) || 20, 1), 40);
     const M = require("./metricool"), base = (req.get("x-forwarded-proto") || req.protocol) + "://" + req.get("host");
     const nets = (await netsOf(BLOG_ESSAI)).filter(x => x === "instagram" || x === "facebook");
+    if ((await essaisPresents()).length) return res.status(409).json({ error: "Des publications d'essai traînent encore : lancer d'abord le nettoyage." });
+    // Essai d'une seule publication : création, lecture, suppression, contrôle
+    if (req.body && req.body.mode === "un") {
+      const out = { reseaux: nets }; let t0 = Date.now();
+      const r = await mc("POST", "/v2/scheduler/posts", { blogId: BLOG_ESSAI }, infoEssai(base, nets, "2026-12-12", "21:00", "U")), id = r && (r.id || (r.data && r.data.id));
+      out.creation_ms = Date.now() - t0; out.id = String(id || "");
+      t0 = Date.now(); const vu = (await essaisPresents()).find(x => String(x.id) === String(id)); out.lecture_ms = Date.now() - t0; out.lu = !!vu; out.brouillon = !!(vu && vu.draft);
+      t0 = Date.now(); try { await mc("DELETE", "/v2/scheduler/posts/" + id, { blogId: BLOG_ESSAI }); out.suppression = "ok"; } catch (e) { out.suppression = String(e.message || e).slice(0, 200); }
+      out.suppression_ms = Date.now() - t0; await pause(1500);
+      out.restes = (await essaisPresents()).length;
+      if (out.restes) out.menage = await nettoieEssai();
+      return res.json(out);
+    }
+    const n = Math.min(Math.max(Number(req.body && req.body.n) || 300, 1), 500), par = Math.min(Math.max(Number(req.body && req.body.par) || 10, 1), 30), nb = Math.min(Math.max(Number(req.body && req.body.posts) || 20, 1), 40);
     const cl = await db.one("SELECT id FROM clients WHERE metricool_blog_id = ?", [BLOG_ESSAI]).catch(() => null);
-    BANCD = { etape: "création", n, par, posts: nb, crees: 0, ids: [], faits: 0, ok: 0, programmes: 0, erreurs: {}, temps: [], creation_ms: [], debut: new Date().toISOString(), fin: "", restes: null };
+    BANCD = { etape: "création", n, par, posts: nb, crees: 0, ids: [], faits: 0, ok: 0, programmes: 0, erreurs: {}, temps: [], creation_ms: [], debut: new Date().toISOString(), fin: "", menage: null };
     res.json({ lance: true, n, par, posts: nb, reseaux: nets });
     const B = BANCD, err = e => { const m = String(e.message || e).slice(0, 90); B.erreurs[m] = (B.erreurs[m] || 0) + 1; };
     try {
       for (let i = 0; i < nb; i++) {
-        const jour = i % 2 ? "2026-12-12" : "2026-12-11", h = String(10 + (i % 10)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00");
-        const info = { publicationDate: { dateTime: jour + "T" + h + ":00", timezone: "Europe/Paris" }, text: TEXTE_ESSAI + " " + (i + 1), providers: nets.map(network => ({ network })),
-          media: [base + "/icon-512.png"], autoPublish: true, draft: true, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] } };
-        if (nets.includes("instagram")) info.instagramData = { type: "POST", showReelOnFeed: true };
-        if (nets.includes("facebook")) info.facebookData = { type: "POST" };
-        const t0 = Date.now();
-        try { const r = await mc("POST", "/v2/scheduler/posts", { blogId: BLOG_ESSAI }, info), id = r && (r.id || (r.data && r.data.id));
-          if (id) { B.ids.push(String(id)); B.crees++; await put("_prodrev", "mc" + id, { blog: BLOG_ESSAI, client: "Essai", at: new Date().toISOString() }); await put("_essai", "decisions", { ids: B.ids, at: new Date().toISOString() }); } }
+        const jour = i % 2 ? "2026-12-12" : "2026-12-11", h = String(10 + (i % 10)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"), t0 = Date.now();
+        try { const r = await mc("POST", "/v2/scheduler/posts", { blogId: BLOG_ESSAI }, infoEssai(base, nets, jour, h, i + 1)), id = r && (r.id || (r.data && r.data.id));
+          if (id) { B.ids.push({ id: String(id), date: jour }); B.crees++; await put("_prodrev", "mc" + id, { blog: BLOG_ESSAI, client: "Essai", at: new Date().toISOString() }); } }
         catch (e) { err(e); }
-        B.creation_ms.push(Date.now() - t0);
+        B.creation_ms.push(Date.now() - t0); await pause(250);
       }
       M.forget(BLOG_ESSAI);
       B.etape = "décisions";
-      const posts = B.ids.map((id, i) => ({ id, date: i % 2 ? "2026-12-12" : "2026-12-11" }));
       let k = 0;
-      const un = async () => { while (k < n && posts.length) { const i = k++, p = posts[i % posts.length], statut = i % 3 === 2 ? "mod" : "ok", pid = "mc" + p.id, t0 = Date.now();
+      const un = async () => { while (k < n && B.ids.length) { const i = k++, p = B.ids[i % B.ids.length], statut = i % 3 === 2 ? "mod" : "ok", pid = "mc" + p.id, t0 = Date.now();
         try {
           if (cl) await db.run("INSERT INTO decisions (client_id, post_id, post_title, post_date, status, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)", [cl.id, pid, "Essai automatique", p.date, statut, statut === "mod" ? "Essai : changer le texte" : "", 0, new Date().toISOString()]);
           const vu = (await M.fetchScheduled(BLOG_ESSAI)).find(x => x.id === pid);
           if (vu && vu.review) await M.reviewDecision(BLOG_ESSAI, pid, vu.review, statut, "Essai");
           if (statut === "ok") { const rv = await db.one("SELECT data FROM docs WHERE col = '_prodrev' AND id = ? AND deleted = 0", [pid]);
-            if (rv) { const ok = await M.publishDraft(BLOG_ESSAI, pid, p.date); if (ok) { B.programmes++; await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [pid]); } } }
+            if (rv) { const ok = await M.publishDraft(BLOG_ESSAI, pid, p.date); if (ok) { B.programmes++; await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [pid]); } else err(new Error("passage en programmé refusé")); } }
           B.ok++;
         } catch (e) { err(e); }
         B.temps.push(Date.now() - t0); B.faits++; } };
       await Promise.all(Array.from({ length: par }, un));
     } catch (e) { err(e); }
-    B.etape = "nettoyage";
-    try { B.restes = await nettoieEssai(B); } catch (e) { err(e); B.restes = B.ids; }
+    B.etape = "nettoyage"; await pause(2000);
+    try { B.menage = await nettoieEssai(); } catch (e) { err(e); }
     B.etape = "fini"; B.fin = new Date().toISOString();
   }));
   app.get("/api/g-essai-decisions", auth, wrap(async (req, res) => {
@@ -416,7 +446,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     const t = [...BANCD.temps].sort((x, y) => x - y), q = p => t.length ? t[Math.min(t.length - 1, Math.floor(p * t.length))] : 0, c = BANCD.creation_ms;
     res.json({ etape: BANCD.etape, publications_creees: BANCD.crees + "/" + BANCD.posts, creation_moyenne_ms: c.length ? Math.round(c.reduce((a, b) => a + b, 0) / c.length) : 0,
       decisions: BANCD.faits + "/" + BANCD.n, reussies: BANCD.ok, passees_en_programme: BANCD.programmes, erreurs: BANCD.erreurs,
-      median_ms: q(0.5), p95_ms: q(0.95), pire_ms: t[t.length - 1] || 0, restes_apres_nettoyage: BANCD.restes, duree_s: Math.round(((BANCD.fin ? new Date(BANCD.fin) : new Date()) - new Date(BANCD.debut)) / 1000) });
+      median_ms: q(0.5), p95_ms: q(0.95), pire_ms: t[t.length - 1] || 0, menage: BANCD.menage, duree_s: Math.round(((BANCD.fin ? new Date(BANCD.fin) : new Date()) - new Date(BANCD.debut)) / 1000) });
   }));
 
   app.get("/api/g-essai-metricool", auth, wrap(async (req, res) => {
