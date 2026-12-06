@@ -134,7 +134,9 @@ app.post("/api/decision", mw(auth), wrap(async (req, res) => {
   if (status === "ok") { try { const rv = await db.one("SELECT data FROM docs WHERE col = '_prodrev' AND id = ? AND deleted = 0", [postId]);
     if (rv) { const ok = await publishDraft(req.client.metricool_blog_id, postId, String(date || "").slice(0, 10)); if (ok) { mcEtat = "programmée"; await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [postId]); } else mcEtat = "à programmer dans Metricool"; } } catch (e) { mcEtat = "à programmer : " + e.message; console.error("publishDraft", e.message); } }
   if (app.locals.retourClient) app.locals.retourClient({ decisionId: ins.id, client: req.client.name, clientId: req.client.id, postId, titre: clean(title, 200), date: clean(date, 30), statut: status, note: clean(note, 2000),
-    qui: (req.user.prenom + " " + req.user.nom).trim(), at: new Date().toISOString(), metricool: mcEtat, traite: status === "ok" && !/^à /.test(mcEtat) }).catch(e => console.error("retourClient", e.message));
+    qui: (req.user.prenom + " " + req.user.nom).trim(), at: new Date().toISOString(), metricool: mcEtat, traite: status === "ok" && !/^à /.test(mcEtat),
+    // Demande de modification : part dans la file des corrections automatiques (Claude Code sur le Mac de l'agence), approuvée par l'équipe avant renvoi
+    auto: status !== "ok" ? { etat: "attente", at: new Date().toISOString() } : undefined }).catch(e => console.error("retourClient", e.message));
   res.json({ ok: true });
 }));
 

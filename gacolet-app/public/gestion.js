@@ -3656,6 +3656,36 @@ const ID_SEL = new Set();
    avec l’état du report dans Metricool. « Traité » quand la correction est faite et renvoyée au client. */
 const retourAReporter = r => /^à /.test(String(r.metricool || ""));
 const retoursATraiter = () => (S.d.retours || []).filter(r => !r.traite && (r.statut !== "ok" || retourAReporter(r)));
+/* Correction automatique d'un retour : préparée par Claude sur le Mac de l'agence (légende, Canva, Premiere), approuvée ici avant le renvoi au client */
+const RT_ETAT = { attente: "Correction automatique en préparation", analyse: "Claude analyse la demande", "canva-attente": "Correction dans Canva en attente", canva: "Claude corrige le visuel dans Canva",
+  "premiere-attente": "Correction dans Premiere en attente du Mac", premiere: "Claude corrige le réel dans Premiere", plan: "Corrections prêtes pour Premiere", proposée: "Correction proposée", manuel: "À corriger à la main", erreur: "La correction automatique a échoué", "renvoyée": "Corrigée et renvoyée au client" };
+async function rtCall(r, act, body){ try { const o = await GC.api("POST", "/api/g-retours/" + r.id + "/" + act, body || {}); toast(act === "approuver" ? (o.verification ? "Envoyée dans Metricool. À renvoyer en vérification dans Metricool." : "Corrigée et renvoyée au client.") : "C’est noté."); } catch(e){ toast(e.message); } }
+function rtAuto(r){
+  const a = r.auto || {}, box = el("div","rt-auto"), en = ["attente","analyse","canva","premiere","canva-attente","premiere-attente"].includes(a.etat);
+  box.appendChild(el("p","rt-et" + (en ? " run" : a.etat === "erreur" ? " ko" : ""), (RT_ETAT[a.etat] || "Correction automatique") + (en ? "…" : "") + (a.type && a.type !== "autre" ? " · " + ({ texte: "légende", visuel: "visuel Canva", video: "réel Premiere" })[a.type] : "")));
+  if (a.resume) box.appendChild(el("p","note", a.resume));
+  if (a.erreur) box.appendChild(el("p","note rt-warn", a.erreur));
+  if ((a.plan || []).length && a.etat !== "renvoyée"){ const ol = el("ol","rt-plan"); a.plan.forEach(x => ol.appendChild(el("li", null, x))); box.appendChild(ol); }
+  let ta = null;
+  if (a.etat === "proposée"){
+    if (a.texte){ const g = el("div","rt-diff"); const av = el("div"); av.append(el("small", null, "Légende actuelle"), el("p","rt-old", a.avant || ""));
+      const ap = el("div"); ta = el("textarea","rt-new"); ta.value = a.texte; ta.rows = Math.min(14, String(a.texte).split("\n").length + 2); ap.append(el("small", null, "Légende corrigée (modifiable)"), ta); g.append(av, ap); box.appendChild(g); }
+    if ((a.medias || []).length){ const m = el("div","rt-med"); a.medias.forEach(u => { if (/\.(mp4|mov)$/i.test(u)){ const v = el("video"); v.src = u; v.controls = true; v.playsInline = true; m.appendChild(v); } else { const i = el("img"); i.src = u; i.loading = "lazy"; m.appendChild(i); } }); box.appendChild(m); }
+  }
+  const b = el("div","id-acts"), w = !writable();
+  const add = (label, cls, fn) => { const x = btn(label, cls, fn); x.disabled = w; b.appendChild(x); };
+  if (a.etat === "proposée"){
+    add("Approuver et renvoyer au client","sm lemon", () => rtCall(r, "approuver", ta ? { texte: ta.value } : {}));
+    add("Refuser","sm", () => rtCall(r, "rejeter"));
+  }
+  if (a.etat === "plan") add("Appliquer dans Premiere","sm lemon", () => rtCall(r, "premiere"));
+  if (a.etat === "manuel" && a.type === "visuel") add("Corriger dans Canva","sm", () => rtCall(r, "canva"));
+  if (["proposée","plan","manuel","erreur"].includes(a.etat)) add("Relancer avec une consigne","sm", () => openForm({ key:"rtc", title:"Relancer la correction", values:{ consigne: "" },
+    fields:[{ k:"consigne", label:"Ce que Claude doit faire en plus (facultatif)", type:"textarea" }], onSave: async o => rtCall(r, "relancer", { consigne: o.consigne || "" }) }));
+  if (a.etat === "plan") add("Je m’en occupe","sm", () => rtCall(r, "rejeter"));
+  if (b.childNodes.length) box.appendChild(b);
+  return box;
+}
 function vRetours(root){
   const all = (S.d.retours || []).slice().sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const mode = S.ui.rtMode === "tout" ? "tout" : "afaire";
@@ -3665,7 +3695,7 @@ function vRetours(root){
   if (!list.length){ root.appendChild(el("p","empty", mode === "tout" ? "Aucune décision de client pour l’instant." : "Rien à traiter. Les demandes de modification des clients arrivent ici.")); return; }
   const g = el("div","id-grid");
   list.forEach(r => {
-    const c = el("article","id-card" + (r.traite ? "" : " new"));
+    const c = el("article","id-card" + (r.traite ? "" : " new") + (r.auto && r.auto.etat === "proposée" ? " rt-wide" : ""));
     const h = el("header","id-h"); h.append(avatarEl(r.client || "", 34, { src: "", color: colorOf(r.client || ""), soft: true }));
     const t = el("div","id-ht"); t.append(el("b", null, r.client || "Client"), el("small", null, (r.qui ? r.qui + ", " : "") + waTime(r.at)));
     const lab = r.statut === "ok" ? "Validée" : r.statut === "no" ? "Refusée" : "Modification demandée";
@@ -3676,6 +3706,7 @@ function vRetours(root){
     if (retourAReporter(r)) c.appendChild(el("p","note rt-warn", "À reporter dans Metricool : " + String(r.metricool).replace(/^à reporter : |^à programmer : /, "")));
     else if (r.metricool === "reporté") c.appendChild(el("p","note", "Reporté dans Metricool."));
     else if (r.metricool === "programmée") c.appendChild(el("p","note", "Programmée dans Metricool."));
+    if (r.statut !== "ok" && r.auto) c.appendChild(rtAuto(r));
     if (r.traite) c.appendChild(el("p","note", "Traité" + (r.traitePar ? " par " + r.traitePar : "") + (r.traiteAt ? ", " + waTime(r.traiteAt) : "")));
     const a = el("div","id-acts");
     const b = r.traite ? btn("Rouvrir","sm", () => patch("retours", r.id, { traite: false, traitePar: "", traiteAt: "" })) : btn("Traité","sm lemon", () => patch("retours", r.id, { traite: true, traitePar: S.me || "", traiteAt: new Date().toISOString() }));

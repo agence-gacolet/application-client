@@ -110,4 +110,109 @@ async function mediaTick() {
   } catch (e) { log("médias illisibles :", e.message); }
   finally { setTimeout(mediaTick, 60000); }
 }
-log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000);
+// ---------- Retours clients : corrections automatiques (Matis, 06/12/2026) ----------
+// Analyse de la demande du client, légende réécrite, visuel corrigé dans Canva, réel corrigé dans Premiere (seulement sur clic
+// « Appliquer dans Premiere » de l'équipe). Rien ne repart chez le client sans « Approuver et renvoyer » dans l'appli.
+const PROD = process.env.GACOLET_PRODUCTION || path.join(os.homedir(), "Library/CloudStorage/GoogleDrive-agencegacolet@gmail.com/Mon Drive/GACOLET/04_CLAUDE - NE PAS TOUCHER/20_PRODUCTION");
+const json = (res, cle) => { const m = String(res).match(new RegExp("\\{[\\s\\S]*\"" + cle + "\"[\\s\\S]*\\}")); if (!m) throw new Error("Réponse de Claude illisible."); return JSON.parse(m[0]); };
+async function claudeLibre(text, dir, outils, minutes, cwd) {
+  const out = await run("claude", ["-p", text, "--output-format", "json", "--allowedTools", outils, "--add-dir", dir], { cwd: cwd || dir, timeout: minutes * 60000 });
+  const j = JSON.parse(out) || {}; if (j.is_error) throw new Error(String(j.result || "Claude a échoué.").slice(0, 200)); return String(j.result || "");
+}
+async function envoie(fichier) {
+  const ext = path.extname(fichier).slice(1).toLowerCase().replace("jpeg", "jpg"), data = fs.readFileSync(fichier);
+  const r = await fetch(BASE + "/api/g-retours/media/" + ext, { method: "PUT", headers: { "x-desc-key": await key(), "Content-Type": "application/octet-stream" }, body: data });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Envoi du fichier refusé : " + (j.error || r.status)); return j.url;
+}
+function contexte(it, rules) {
+  const p = it.post || {};
+  return ["Client : " + it.client, "Formule : " + it.fiche.formula, "Réseaux : " + it.fiche.networks, "À retenir : " + it.fiche.remember,
+    "", "Stratégie (extrait) :", (it.strategie || "pas de fiche stratégie").slice(0, 5000), "",
+    "Publication : " + (it.titre || "") + " · prévue le " + (it.date || "?") + " · type " + (p.type || "?") + " · réseaux " + (p.reseaux || []).join(", "),
+    "Légende actuelle :\n" + (p.texte || "(vide)"), "",
+    "Demande du client (" + (it.qui || "client") + ") : « " + it.note + " »",
+    it.consigne ? "Consigne de l'équipe : " + it.consigne : "",
+    "", "Règles d'écriture des légendes de l'agence : " + rules].filter(x => x !== "").join("\n");
+}
+async function analyse(it, rules, dir) {
+  const p = it.post; if (!p) throw new Error("Publication introuvable dans Metricool (déplacée ou supprimée).");
+  const images = [];
+  for (const [i, u] of (p.medias || []).slice(0, 10).entries()) {
+    const ext = (u.split("?")[0].match(/\.[a-z0-9]{1,5}$/i) || [".jpg"])[0].toLowerCase(), f = path.join(dir, "media" + i + ext);
+    try { await download(u, f); } catch (e) { continue; }
+    if (/\.(mp4|mov|webm)$/.test(ext)) {
+      for (const t of [1, 4, 8]) { const im = path.join(dir, "media" + i + "_" + t + "s.jpg"); await run("ffmpeg", ["-loglevel", "error", "-y", "-ss", String(t), "-i", f, "-frames:v", "1", "-vf", "scale=720:-2", im], { timeout: 60000 }).then(() => images.push(path.basename(im))).catch(() => {}); }
+      const tr = await transcribe(f, dir).catch(() => ""); if (tr) fs.writeFileSync(path.join(dir, "transcription.txt"), tr);
+    } else images.push(path.basename(f));
+  }
+  const q = [
+    "Tu es le premier correcteur de l'Agence Gacolet. Un client a demandé une modification sur une publication qu'on lui a soumise. Tu dois comprendre ce qu'il veut changer et préparer la correction.",
+    contexte(it, rules), "",
+    images.length ? "Visuels de la publication (lis-les avec l'outil Read) : " + images.join(", ") : "Pas de visuel lisible.",
+    fs.existsSync(path.join(dir, "transcription.txt")) ? "Transcription de la vidéo : transcription.txt" : "",
+    "",
+    "Classe la demande : « texte » (seule la légende change), « visuel » (image ou carrousel à reprendre dans Canva, avec ou sans légende), « video » (montage du réel à reprendre dans Premiere, avec ou sans légende), « autre » (date, réseau, demande floue, sujet à voir avec le client).",
+    "Si la légende doit changer, écris la légende complète corrigée en ne changeant que ce que le client demande (garde la disposition, les coordonnées et les mots-dièse).",
+    "Pour un visuel ou une vidéo, écris la liste des corrections (une par élément, sans numéro), précise et applicable : quel élément, quel moment de la vidéo, quoi mettre à la place. Pas de valeur de réglage (niveaux, durées de fondu) : les fiches de règles de l'agence les donnent au moment de corriger.",
+    "Réponds uniquement par un objet JSON : {\"type\": \"texte|visuel|video|autre\", \"resume\": \"une phrase\", \"texte\": \"légende corrigée ou chaîne vide\", \"plan\": [\"…\"]}",
+  ].filter(Boolean).join("\n");
+  const r = json(await claudeLibre(q, dir, "Read", 8), "type");
+  const type = ["texte", "visuel", "video", "autre"].includes(r.type) ? r.type : "autre", texte = String(r.texte || "").trim();
+  const etat = type === "visuel" ? "canva-attente" : type === "video" ? "plan" : type === "texte" && texte ? "" : "manuel";
+  return { type, resume: r.resume || "", plan: (Array.isArray(r.plan) ? r.plan : []).map(x => String(x).replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean), texte, avant: p.texte || "", mediasAvant: p.medias || [], etat };
+}
+async function canva(it, rules, dir) {
+  const q = [
+    "Tu corriges un visuel de l'Agence Gacolet dans Canva avec le connecteur Canva. " + contexte(it, rules), "",
+    "Corrections à faire :", ...(it.plan || []).map((x, i) => (i + 1) + ". " + x), "",
+    "1. Retrouve le design Canva de cette publication (recherche par nom du client, titre, mois). S'il y a un doute entre plusieurs designs, prends celui dont le contenu correspond à la légende.",
+    "2. Fais les corrections dans ce design, sans rien changer d'autre (charte, polices, mise en page).",
+    "3. Exporte toutes les pages en PNG et télécharge chaque fichier dans le dossier courant avec curl, nommés page01.png, page02.png… dans l'ordre.",
+    "Si tu ne trouves pas le design ou si le connecteur Canva est refusé, n'invente rien.",
+    "Réponds uniquement par un objet JSON : {\"fichiers\": [\"page01.png\"], \"design\": \"lien du design\", \"erreur\": \"\"}",
+  ].join("\n");
+  const r = json(await claudeLibre(q, dir, "Read,Bash(curl:*),Bash(ls:*),mcp__claude_ai_Canva", 20), "fichiers");
+  if (r.erreur) throw new Error("Canva : " + r.erreur);
+  const fichiers = (r.fichiers || []).map(f => path.join(dir, path.basename(f))).filter(f => fs.existsSync(f));
+  if (!fichiers.length) throw new Error("Canva : aucun fichier exporté.");
+  const medias = []; for (const f of fichiers) medias.push(await envoie(f));
+  return { type: "visuel", medias, resume: "Visuel corrigé dans Canva" + (r.design ? " (" + r.design + ")" : ""), plan: it.plan, garderTexte: true };
+}
+async function premiere(it, rules, dir) {
+  const q = [
+    "Correction d'un réel de l'Agence Gacolet demandée par le client, lancée par l'équipe depuis l'appli (bouton « Appliquer dans Premiere »).",
+    contexte(it, rules), "",
+    "Corrections à appliquer, dans l'ordre :", ...(it.plan || []).map((x, i) => (i + 1) + ". " + x), "",
+    "Suis les règles de ce dossier (CLAUDE.md, fiches de regles/ : premiere-ecran.md d'abord, puis la fiche de chaque domaine touché, export.md pour l'export).",
+    "1. Ouvre dans Premiere la séquence de ce réel (client, titre, date) ; si Premiere a un autre projet ouvert avec des modifications non enregistrées, arrête-toi et réponds par une erreur.",
+    "2. Applique uniquement les corrections ci-dessus, puis contrôle le résultat.",
+    "3. Exporte le réel selon export.md et copie le fichier final dans " + dir + "/reel.mp4 (garde aussi l'export à sa place habituelle).",
+    "4. Écris une ligne dans le journal du lot.",
+    "Réponds uniquement par un objet JSON : {\"fichier\": \"" + dir + "/reel.mp4\", \"resume\": \"ce qui a été changé\", \"erreur\": \"\"}",
+  ].join("\n");
+  const r = json(await claudeLibre(q, dir, "Read,Write,Edit,Glob,Grep,Bash", 150, PROD), "fichier");
+  if (r.erreur) throw new Error("Premiere : " + r.erreur);
+  const f = path.join(dir, "reel.mp4"); if (!fs.existsSync(f)) throw new Error("Premiere : pas de fichier exporté.");
+  return { type: "video", medias: [await envoie(f)], resume: r.resume || "Réel corrigé dans Premiere", plan: it.plan, garderTexte: true };
+}
+async function retour(it, rules) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gacolet-retour-")), t0 = Date.now();
+  try {
+    await api("POST", "/api/g-retours/" + it.id + "/claim", { etape: it.etape });
+    log("retour pris", it.id, it.client, it.etape);
+    const res = it.etape === "premiere-attente" ? await premiere(it, rules, dir) : it.etape === "canva-attente" ? await canva(it, rules, dir) : await analyse(it, rules, dir);
+    await api("POST", "/api/g-retours/" + it.id + "/resultat", res);
+    log("retour traité", it.id, res.type, Math.round((Date.now() - t0) / 1000) + " s");
+  } catch (e) {
+    if (/Déjà prise|409/.test(e.message)) return;
+    log("retour en échec", it.id, e.message, e.err ? String(e.err).slice(0, 300) : "");
+    await api("POST", "/api/g-retours/" + it.id + "/resultat", { erreur: e.message.slice(0, 300) }).catch(() => {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+let retoursAbsents = false;
+async function retoursTick() {
+  try { const q = await api("GET", "/api/g-retours/queue"); retoursAbsents = false; for (const it of q.items || []) await retour(it, q.rules || ""); }
+  catch (e) { if (/ 404 /.test(e.message)) { if (!retoursAbsents) log("retours : pas encore sur le serveur"); retoursAbsents = true; } else log("retours illisibles :", e.message); }
+  finally { setTimeout(retoursTick, 30000); }
+}
+log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000);

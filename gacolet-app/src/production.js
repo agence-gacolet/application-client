@@ -512,4 +512,6 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     try { const c = new Anthropic({ apiKey: k }); await c.models.list({ limit: 1 }); } catch (e) { return res.status(400).json({ error: "Anthropic refuse la clé : " + String(e.message || e).slice(0, 150) }); }
     persistKey("ANTHROPIC_API_KEY", k); res.json({ ok: true });
   }));
+  // Outils partagés avec les corrections automatiques des retours clients (src/retours-auto.js)
+  app.locals.prodCtx = { mc, RULES, clientContext, withContacts, docsOf };
 };
