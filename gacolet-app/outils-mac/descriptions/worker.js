@@ -51,7 +51,7 @@ function prompt(it, rules, transcript, image) {
 }
 
 async function claude(text, dir) {
-  const out = await run("claude", ["-p", text, "--output-format", "json", "--allowedTools", "Read"], { cwd: dir, timeout: 300000 });
+  const out = await run("claude", ["-p", text, "--output-format", "json", "--allowedTools", "Read"], { cwd: dir, timeout: 300000, env: await envClaude() });
   const res = String((JSON.parse(out) || {}).result || "");
   const m = res.match(/\{[\s\S]*"propositions"[\s\S]*\}/); if (!m) throw new Error("Réponse de Claude illisible.");
   const props = (JSON.parse(m[0]).propositions || []).map(x => String(x).trim()).filter(Boolean).slice(0, 3);
@@ -115,8 +115,15 @@ async function mediaTick() {
 // « Appliquer dans Premiere » de l'équipe). Rien ne repart chez le client sans « Approuver et renvoyer » dans l'appli.
 const PROD = process.env.GACOLET_PRODUCTION || path.join(os.homedir(), "Library/CloudStorage/GoogleDrive-agencegacolet@gmail.com/Mon Drive/GACOLET/04_CLAUDE - NE PAS TOUCHER/20_PRODUCTION");
 const json = (res, cle) => { const m = String(res).match(new RegExp("\\{[\\s\\S]*\"" + cle + "\"[\\s\\S]*\\}")); if (!m) throw new Error("Réponse de Claude illisible."); return JSON.parse(m[0]); };
+// Clé longue durée de Claude Code (« claude setup-token »), rangée par Matis dans le trousseau, service « gacolet-claude » :
+// le travailleur ne dépend plus de la connexion du Mac, qui expire. Sans clé : connexion habituelle.
+let CLE_CLAUDE = null;
+async function envClaude() {
+  if (CLE_CLAUDE === null) CLE_CLAUDE = (await run("security", ["find-generic-password", "-s", "gacolet-claude", "-w"]).catch(() => "")).trim();
+  return CLE_CLAUDE ? Object.assign({}, process.env, { CLAUDE_CODE_OAUTH_TOKEN: CLE_CLAUDE }) : process.env;
+}
 async function claudeLibre(text, dir, outils, minutes, cwd) {
-  const out = await run("claude", ["-p", text, "--output-format", "json", "--allowedTools", outils, "--add-dir", dir], { cwd: cwd || dir, timeout: minutes * 60000 });
+  const out = await run("claude", ["-p", text, "--output-format", "json", "--allowedTools", outils, "--add-dir", dir], { cwd: cwd || dir, timeout: minutes * 60000, env: await envClaude() });
   const j = JSON.parse(out) || {}; if (j.is_error) throw new Error(String(j.result || "Claude a échoué.").slice(0, 200)); return String(j.result || "");
 }
 async function envoie(fichier) {
