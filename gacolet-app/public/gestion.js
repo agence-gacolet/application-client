@@ -3107,7 +3107,17 @@ function vcChat(){ const box = document.getElementById("vc-msgs"); if (!box) ret
    gestion.html?appel=<salle>&nom=<nom>#vocal n'affiche que la salle, sans le menu du site, et entre dedans tout seul. */
 const APPEL = (() => { try { const q = new URLSearchParams(location.search), room = q.get("appel"); return room ? { room, nom: q.get("nom") || "Appel", lance: false } : null; } catch(e){ return null; } })();
 if (APPEL){ document.documentElement.classList.add("appel-seul"); const st = document.createElement("style");
-  st.textContent = ".appel-seul .side,.appel-seul .mbar,.appel-seul .mtabs,.appel-seul .vc-bar,.appel-seul .gx-head{display:none!important}.appel-seul .main{margin-left:0!important}";
+  /* Habillé comme l'appli (Matis, 06/12/2026 : « ça fait page web ») : fond de l'appli, pas de cadre autour de la salle,
+     pas de titre en double (l'appli l'affiche), vignettes et discussion en panneaux sobres, « Quitter » laissé au bouton Raccrocher de l'appli. */
+  st.textContent = ".appel-seul .side,.appel-seul .mbar,.appel-seul .mtabs,.appel-seul .vc-bar,.appel-seul .gx-head{display:none!important}.appel-seul .main{margin-left:0!important}"
+    + "html.appel-seul,html.appel-seul body,.appel-seul .main{background:#0A0B0C!important}.appel-seul .main{padding:0 20px 20px!important;max-width:none!important}"
+    + ".appel-seul .vc-stage{border:0!important;background:none!important;padding:0!important;margin:0!important;min-height:calc(100vh - 24px)}"
+    + ".appel-seul .vc-sh{display:none!important}.appel-seul .vc-body{flex:1;grid-template-columns:minmax(0,1fr) 320px;gap:16px}"
+    + ".appel-seul .vc-tile{background:linear-gradient(180deg,#18191D,#111215);border:1px solid rgba(255,255,255,.06);border-radius:16px}"
+    + ".appel-seul .vc-chat{background:linear-gradient(180deg,#18191D,#111215);border:1px solid rgba(255,255,255,.06);border-radius:16px;max-height:none}"
+    + ".appel-seul .vc-chat h3{border:0;padding:14px 16px 4px;font-size:12px;font-weight:600;letter-spacing:.02em;color:#8A8B91}"
+    + ".appel-seul .vc-cf{border:0;padding:10px}.appel-seul .vc-cf input{border-radius:999px;background:#0A0B0C;border:1px solid rgba(255,255,255,.08);padding:9px 14px}"
+    + ".appel-seul .vc-ctl .end{display:none!important}.appel-seul .vc-ctl{padding-top:4px}";
   document.head.appendChild(st); }
 function vVocal(root){
   if (APPEL){
