@@ -158,7 +158,8 @@ async function analyse(it, rules, dir) {
   ].filter(Boolean).join("\n");
   const r = json(await claudeLibre(q, dir, "Read", 8), "type");
   const type = ["texte", "visuel", "video", "autre"].includes(r.type) ? r.type : "autre", texte = String(r.texte || "").trim();
-  const etat = type === "visuel" ? "canva-attente" : type === "video" ? "plan" : type === "texte" && texte ? "" : "manuel";
+  // Tout ce que Claude sait corriger part tout seul (Matis, 06/12/2026) : visuel → Canva, réel → Premiere ; le reste → Manuel
+  const etat = type === "visuel" ? "canva-attente" : type === "video" ? "premiere-attente" : type === "texte" && texte ? "" : "manuel";
   return { type, resume: r.resume || "", plan: (Array.isArray(r.plan) ? r.plan : []).map(x => String(x).replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean), texte, avant: p.texte || "", mediasAvant: p.medias || [], etat };
 }
 async function canva(it, rules, dir) {
@@ -180,11 +181,11 @@ async function canva(it, rules, dir) {
 }
 async function premiere(it, rules, dir) {
   const q = [
-    "Correction d'un réel de l'Agence Gacolet demandée par le client, lancée par l'équipe depuis l'appli (bouton « Appliquer dans Premiere »).",
+    "Correction d'un réel de l'Agence Gacolet demandée par le client, faite automatiquement sur le Mac de l'agence puis validée par l'équipe dans l'appli avant de repartir chez le client.",
     contexte(it, rules), "",
     "Corrections à appliquer, dans l'ordre :", ...(it.plan || []).map((x, i) => (i + 1) + ". " + x), "",
     "Suis les règles de ce dossier (CLAUDE.md, fiches de regles/ : premiere-ecran.md d'abord, puis la fiche de chaque domaine touché, export.md pour l'export).",
-    "1. Ouvre dans Premiere la séquence de ce réel (client, titre, date) ; si Premiere a un autre projet ouvert avec des modifications non enregistrées, arrête-toi et réponds par une erreur.",
+    "1. Si Premiere a un projet ouvert avec des modifications non enregistrées, ou si quelqu'un monte en ce moment, ne touche à rien et réponds par l'erreur « Premiere occupé » (la correction sera reprise plus tard). Sinon, ouvre la séquence de ce réel (client, titre, date).",
     "2. Applique uniquement les corrections ci-dessus, puis contrôle le résultat.",
     "3. Exporte le réel selon export.md et copie le fichier final dans " + dir + "/reel.mp4 (garde aussi l'export à sa place habituelle).",
     "4. Écris une ligne dans le journal du lot.",
@@ -205,6 +206,7 @@ async function retour(it, rules) {
     log("retour traité", it.id, res.type, Math.round((Date.now() - t0) / 1000) + " s");
   } catch (e) {
     if (/Déjà prise|409/.test(e.message)) return;
+    if (/Premiere occupé/i.test(e.message)) { log("Premiere occupé, reprise plus tard", it.id); return; }   // reste « premiere » : repris tout seul au bout de 3 h
     log("retour en échec", it.id, e.message, e.err ? String(e.err).slice(0, 300) : "");
     await api("POST", "/api/g-retours/" + it.id + "/resultat", { erreur: e.message.slice(0, 300) }).catch(() => {});
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

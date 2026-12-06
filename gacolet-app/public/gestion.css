@@ -2566,3 +2566,4 @@ button.es-stat:hover{border-color:var(--es2)}
 .rt-med{display:flex;gap:6px;overflow-x:auto}.rt-med img,.rt-med video{height:180px;border-radius:10px;flex:none}
 @media (max-width:700px){.rt-diff{grid-template-columns:1fr}}
 .id-card.rt-wide{grid-column:1/-1}.rt-wide .rt-new{min-height:160px}
+.rt-bar{height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}.rt-bar span{display:block;height:100%;background:var(--lemon,#C6FF33);border-radius:4px;transition:width .6s}

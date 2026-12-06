@@ -3656,58 +3656,49 @@ const ID_SEL = new Set();
    avec l’état du report dans Metricool. « Traité » quand la correction est faite et renvoyée au client. */
 const retourAReporter = r => /^à /.test(String(r.metricool || ""));
 const retoursATraiter = () => (S.d.retours || []).filter(r => !r.traite && (r.statut !== "ok" || retourAReporter(r)));
-/* Correction automatique d'un retour : préparée par Claude sur le Mac de l'agence (légende, Canva, Premiere), approuvée ici avant le renvoi au client */
-const RT_ETAT = { attente: "Correction automatique en préparation", analyse: "Claude analyse la demande", "canva-attente": "Correction dans Canva en attente", canva: "Claude corrige le visuel dans Canva",
-  "premiere-attente": "Correction dans Premiere en attente du Mac", premiere: "Claude corrige le réel dans Premiere", plan: "Corrections prêtes pour Premiere", proposée: "Correction proposée", manuel: "À corriger à la main", erreur: "La correction automatique a échoué", "renvoyée": "Corrigée et renvoyée au client" };
-async function rtCall(r, act, body){ try { const o = await GC.api("POST", "/api/g-retours/" + r.id + "/" + act, body || {}); toast(act === "approuver" ? (o.verification ? "Envoyée dans Metricool. À renvoyer en vérification dans Metricool." : "Corrigée et renvoyée au client.") : "C’est noté."); } catch(e){ toast(e.message); } }
+/* Retours clients (Matis, 06/12/2026) : Claude corrige tout seul ce qu'il sait faire (légende, Canva, Premiere), avec un chargement,
+   puis l'équipe valide comme dans le Dépôt. Sinon : « Manuel », l'équipe s'en charge. Carte réduite à l'essentiel. */
+const RT_RUN = { attente: [15, "Lecture de la demande"], analyse: [30, "Lecture de la demande"], "canva-attente": [55, "Correction du visuel"], canva: [75, "Correction du visuel"], "premiere-attente": [55, "Correction du réel"], premiere: [75, "Correction du réel"] };
+async function rtCall(r, act, body){ try { const o = await GC.api("POST", "/api/g-retours/" + r.id + "/" + act, body || {}); if (act === "approuver") toast(o.verification ? "Renvoyée. À repasser en vérification dans Metricool." : "Corrigée et renvoyée au client."); } catch(e){ toast(e.message); } }
+const rtAutoActif = r => r.statut !== "ok" && r.auto && !["manuel","renvoyée"].includes(r.auto.etat);
 function rtAuto(r){
-  const a = r.auto || {}, box = el("div","rt-auto"), en = ["attente","analyse","canva","premiere","canva-attente","premiere-attente"].includes(a.etat);
-  box.appendChild(el("p","rt-et" + (en ? " run" : a.etat === "erreur" ? " ko" : ""), (RT_ETAT[a.etat] || "Correction automatique") + (en ? "…" : "") + (a.type && a.type !== "autre" ? " · " + ({ texte: "légende", visuel: "visuel Canva", video: "réel Premiere" })[a.type] : "")));
-  if (a.resume) box.appendChild(el("p","note", a.resume));
-  if (a.erreur) box.appendChild(el("p","note rt-warn", a.erreur));
-  if ((a.plan || []).length && a.etat !== "renvoyée"){ const ol = el("ol","rt-plan"); a.plan.forEach(x => ol.appendChild(el("li", null, x))); box.appendChild(ol); }
-  let ta = null;
-  if (a.etat === "proposée"){
-    if (a.texte){ const g = el("div","rt-diff"); const av = el("div"); av.append(el("small", null, "Légende actuelle"), el("p","rt-old", a.avant || ""));
-      const ap = el("div"); ta = el("textarea","rt-new"); ta.value = a.texte; ta.rows = Math.min(14, String(a.texte).split("\n").length + 2); ap.append(el("small", null, "Légende corrigée (modifiable)"), ta); g.append(av, ap); box.appendChild(g); }
-    if ((a.medias || []).length){ const m = el("div","rt-med"); a.medias.forEach(u => { if (/\.(mp4|mov)$/i.test(u)){ const v = el("video"); v.src = u; v.controls = true; v.playsInline = true; m.appendChild(v); } else { const i = el("img"); i.src = u; i.loading = "lazy"; m.appendChild(i); } }); box.appendChild(m); }
-  }
-  const b = el("div","id-acts"), w = !writable();
+  const a = r.auto || {}, box = el("div","rt-auto"), run = RT_RUN[a.etat], b = el("div","id-acts"), w = !writable();
   const add = (label, cls, fn) => { const x = btn(label, cls, fn); x.disabled = w; b.appendChild(x); };
-  if (a.etat === "proposée"){
-    add("Approuver et renvoyer au client","sm lemon", () => rtCall(r, "approuver", ta ? { texte: ta.value } : {}));
-    add("Refuser","sm", () => rtCall(r, "rejeter"));
+  if (run){ const bar = el("div","rt-bar"), f = el("span"); f.style.width = run[0] + "%"; bar.appendChild(f); box.append(el("p","rt-et run", run[1] + "…"), bar); add("Manuel","sm", () => rtCall(r, "manuel")); }
+  else if (a.etat === "proposée"){
+    let ta = null;
+    if (a.texte){ ta = el("textarea","rt-new"); ta.value = a.texte; ta.rows = Math.min(12, String(a.texte).split("\n").length + 1); box.appendChild(ta); }
+    if ((a.medias || []).length){ const m = el("div","rt-med"); a.medias.forEach(u => { if (/\.(mp4|mov)$/i.test(u)){ const v = el("video"); v.src = u; v.controls = true; v.playsInline = true; m.appendChild(v); } else { const i = el("img"); i.src = u; i.loading = "lazy"; m.appendChild(i); } }); box.appendChild(m); }
+    add("Valider et renvoyer","sm lemon", () => rtCall(r, "approuver", ta ? { texte: ta.value } : {}));
+    add("Manuel","sm", () => rtCall(r, "manuel"));
   }
-  if (a.etat === "plan") add("Appliquer dans Premiere","sm lemon", () => rtCall(r, "premiere"));
-  if (a.etat === "manuel" && a.type === "visuel") add("Corriger dans Canva","sm", () => rtCall(r, "canva"));
-  if (["proposée","plan","manuel","erreur"].includes(a.etat)) add("Relancer avec une consigne","sm", () => openForm({ key:"rtc", title:"Relancer la correction", values:{ consigne: "" },
-    fields:[{ k:"consigne", label:"Ce que Claude doit faire en plus (facultatif)", type:"textarea" }], onSave: async o => rtCall(r, "relancer", { consigne: o.consigne || "" }) }));
-  if (a.etat === "plan") add("Je m’en occupe","sm", () => rtCall(r, "rejeter"));
+  else if (a.etat === "erreur"){ box.appendChild(el("p","rt-et ko", "Correction automatique impossible")); add("Réessayer","sm", () => rtCall(r, "relancer")); add("Manuel","sm", () => rtCall(r, "manuel")); }
+  else if (a.etat === "manuel" && (a.plan || []).length){ const ol = el("ol","rt-plan"); a.plan.forEach(x => ol.appendChild(el("li", null, x))); box.appendChild(ol); }
+  else if (a.etat === "renvoyée") box.appendChild(el("p","note", "Corrigée et renvoyée au client."));
   if (b.childNodes.length) box.appendChild(b);
   return box;
 }
 function vRetours(root){
   const all = (S.d.retours || []).slice().sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const mode = S.ui.rtMode === "tout" ? "tout" : "afaire";
-  root.appendChild(head("Retours clients", "Les refus et les demandes de modification envoyés par les clients depuis leur espace. Marque « Traité » quand la correction est faite et renvoyée au client."));
+  root.appendChild(head("Retours clients", "Les demandes de modification des clients. Claude corrige ce qu’il peut, tu valides."));
   const fl = el("div","filters"); fl.appendChild(segm([["afaire","À traiter (" + retoursATraiter().length + ")"],["tout","Tout l’historique"]], mode, v => { S.ui.rtMode = v; remember(); render(); })); root.appendChild(fl);
   const list = mode === "tout" ? all : retoursATraiter().sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   if (!list.length){ root.appendChild(el("p","empty", mode === "tout" ? "Aucune décision de client pour l’instant." : "Rien à traiter. Les demandes de modification des clients arrivent ici.")); return; }
   const g = el("div","id-grid");
   list.forEach(r => {
-    const c = el("article","id-card" + (r.traite ? "" : " new") + (r.auto && r.auto.etat === "proposée" ? " rt-wide" : ""));
+    const c = el("article","id-card" + (r.traite ? "" : " new") + "");
     const h = el("header","id-h"); h.append(avatarEl(r.client || "", 34, { src: "", color: colorOf(r.client || ""), soft: true }));
-    const t = el("div","id-ht"); t.append(el("b", null, r.client || "Client"), el("small", null, (r.qui ? r.qui + ", " : "") + waTime(r.at)));
+    const t = el("div","id-ht"); t.append(el("b", null, r.client || "Client"), el("small", null, waTime(r.at)));
     const lab = r.statut === "ok" ? "Validée" : r.statut === "no" ? "Refusée" : "Modification demandée";
-    h.append(t, el("span","pill" + (r.statut === "ok" ? " l1" : ""), lab)); c.appendChild(h);
-    if (r.titre) c.appendChild(el("p","id-tx fi-t", r.titre));
-    if (r.date) c.appendChild(el("p","note", "Publication prévue le " + (isISO(String(r.date).slice(0, 10)) ? fmtD(String(r.date).slice(0, 10)) + (String(r.date).length > 11 ? " à " + String(r.date).slice(11, 16).replace(":", " h ") : "") : r.date)));
+    h.append(t); if (r.statut !== "mod") h.appendChild(el("span","pill" + (r.statut === "ok" ? " l1" : ""), lab)); c.appendChild(h);
+    if (r.titre) c.appendChild(el("p","id-tx fi-t", r.titre + (isISO(String(r.date || "").slice(0, 10)) ? " · " + fmtD(String(r.date).slice(0, 10)) : "")));
     if (r.note) c.appendChild(el("p","id-tx", "« " + r.note + " »"));
-    if (retourAReporter(r)) c.appendChild(el("p","note rt-warn", "À reporter dans Metricool : " + String(r.metricool).replace(/^à reporter : |^à programmer : /, "")));
-    else if (r.metricool === "reporté") c.appendChild(el("p","note", "Reporté dans Metricool."));
-    else if (r.metricool === "programmée") c.appendChild(el("p","note", "Programmée dans Metricool."));
+    if (retourAReporter(r) && !rtAutoActif(r)) c.appendChild(el("p","note rt-warn", "À reporter dans Metricool : " + String(r.metricool).replace(/^à reporter : |^à programmer : /, "")));
+
     if (r.statut !== "ok" && r.auto) c.appendChild(rtAuto(r));
-    if (r.traite) c.appendChild(el("p","note", "Traité" + (r.traitePar ? " par " + r.traitePar : "") + (r.traiteAt ? ", " + waTime(r.traiteAt) : "")));
+    if (r.traite && !(r.auto && r.auto.etat === "renvoyée")) c.appendChild(el("p","note", "Traité" + (r.traitePar ? " par " + r.traitePar : "")));
+    if (rtAutoActif(r)){ g.appendChild(c); return; }
     const a = el("div","id-acts");
     const b = r.traite ? btn("Rouvrir","sm", () => patch("retours", r.id, { traite: false, traitePar: "", traiteAt: "" })) : btn("Traité","sm lemon", () => patch("retours", r.id, { traite: true, traitePar: S.me || "", traiteAt: new Date().toISOString() }));
     b.disabled = !writable(); a.appendChild(b); c.appendChild(a); g.appendChild(c);

@@ -88,7 +88,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     // Proposition prête si une légende ou un média corrigé est là ; sinon : plan à appliquer (Premiere, Canva) ou à faire à la main
     // Le Mac peut garder une légende corrigée en attendant l'étape Canva ou Premiere : l'état qu'il donne prime
     const cur = d.auto || {}; if (!ch.texte && cur.texte && b.garderTexte) ch.texte = cur.texte;
-    ch.etat = ["plan", "canva-attente", "manuel"].includes(b.etat) ? b.etat : ch.texte || ch.medias ? "proposée" : "manuel";
+    ch.etat = ["canva-attente", "premiere-attente", "manuel"].includes(b.etat) ? b.etat : ch.texte || ch.medias ? "proposée" : "manuel";
     await majAuto(id, ch); res.json({ ok: true, etat: ch.etat });
   }));
 
@@ -109,6 +109,8 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     await majAuto(id, { etat: "premiere-attente", demandePar: req.user.name, erreur: "" }); res.json({ ok: true });
   }));
   app.post("/api/g-retours/:id/canva", auth, garde(async (req, res, id) => { await majAuto(id, { etat: "canva-attente", demandePar: req.user.name, erreur: "" }); res.json({ ok: true }); }));
+  // « Manuel » (Matis, 06/12/2026) : l'équipe corrige elle-même ; la file s'arrête pour ce retour
+  app.post("/api/g-retours/:id/manuel", auth, garde(async (req, res, id) => { await majAuto(id, { etat: "manuel", manuelPar: req.user.name, manuelAt: iso() }); res.json({ ok: true }); }));
   app.post("/api/g-retours/:id/rejeter", auth, garde(async (req, res, id) => {
     await majAuto(id, { etat: "manuel", rejetePar: req.user.name, rejeteAt: iso(), motif: String((req.body || {}).motif || "").slice(0, 500) }); res.json({ ok: true });
   }));
