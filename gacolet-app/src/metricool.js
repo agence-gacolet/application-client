@@ -155,7 +155,8 @@ async function publishDraft(blogId, mcId, day) {
   const q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "", start: isoDay(d0), end: isoDay(d1, true), timezone: "Europe/Paris" });
   const r = await appel(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } }); if (!r.ok) return false;
   const j = await r.json(), arr = Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : [], p = arr.find(x => String(x.id) === id);
-  if (!p || !p.draft) return false;
+  if (!p) return false;
+  if (!p.draft) return true;   // déjà programmée (double validation, deux personnes en même temps) : rien à refaire, ce n'est pas une erreur
   const body = Object.assign({}, p, { draft: false });
   const u = await appel(BASE + PATH_SCHEDULED + "/" + id + "?" + new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" }), { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   cache.clear(); return u.ok;
