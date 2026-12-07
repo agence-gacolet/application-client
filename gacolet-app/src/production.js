@@ -295,8 +295,11 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     if (!process.env.METRICOOL_USER_TOKEN) return;
     const iso = d => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }), debut = iso(new Date(Date.now() - 45 * 86400000)), fin = iso(new Date());
     const clients = (await db.all("SELECT name, metricool_blog_id FROM clients WHERE active = 1 AND metricool_blog_id <> ''")) || [];
-    const [rushes, tasks, suivis] = await Promise.all(["rushes", "tasks", "_fsuivi"].map(docsOf));
-    const pris = new Set(rushes.map(r => String(r.mcPostId || "")).concat(suivis.map(q => String(q.post || ""))).filter(Boolean));
+    const [rushes, tasks, suivis, idees] = await Promise.all(["rushes", "tasks", "_fsuivi", "idees"].map(docsOf));
+    // Publication du Dépôt : réservée seulement si sa fiche est reliée à un rush (la fiche le passera en « Posté »).
+    // Sinon elle compte comme les autres (Matis, 07/12/2026 : « Prêt à poster » gardait des réels déjà postés).
+    const ficheAvecRush = new Set(idees.filter(f => f.rushId).map(f => String(f.id)));
+    const pris = new Set(rushes.map(r => String(r.mcPostId || "")).concat(suivis.filter(q => ficheAvecRush.has(String(q.fiche || ""))).map(q => String(q.post || ""))).filter(Boolean));
     const fait = new Set(tasks.filter(t => t.done && t.rushId).map(t => t.rushId));
     for (const c of clients) {
       let arr; try { const j = await mc("GET", "/v2/scheduler/posts", { blogId: c.metricool_blog_id, start: debut + "T00:00:00", end: fin + "T23:59:59", timezone: "Europe/Paris" }); arr = Array.isArray(j) ? j : (j && j.data) || []; } catch (e) { continue; }
