@@ -136,12 +136,15 @@ module.exports = function (app, { db, wrap, root }) {
   // Réglage des pages : { roles: { member: [...], commercial: [...] }, people: { "<nom>": { "<page>": <fin en ms, 0 = toujours> } } }
   let ACC = null;
   const accCfg = async () => { if (!ACC) { const r = await db.one("SELECT data FROM docs WHERE col = ? AND id = ? AND deleted = 0", ["cfg", "access"]); ACC = r ? JSON.parse(r.data || "{}") : {}; } return ACC; };
+  // Pages déduites (Matis, 07/12/2026) : Réels finis, Atelier et Dépôt suivent Rushs et Publications, comme sur le web.
+  // Ajoutées à la liste pour l'appli native, qui attend « reels », « atelier » et « depot » tels quels.
+  const withDerived = vs => { const s = new Set(vs); if (s.has("montage") || s.has("publications")) { s.add("reels"); s.add("atelier"); } if (s.has("publications")) s.add("depot"); return [...s]; };
   async function effViews(u) {
-    if (u.role === "owner") return Object.keys(VIEW_COLLS).concat(["accueil", "parametres"]);
+    if (u.role === "owner") return withDerived(Object.keys(VIEW_COLLS).concat(["accueil", "parametres"]));
     const c = await accCfg(), base = (c.roles && Array.isArray(c.roles[u.role])) ? c.roles[u.role] : (DEFAULT_VIEWS[u.role] || DEFAULT_VIEWS.member);
     const extra = ((c.people || {})[u.name]) || {}, now = Date.now();
     // « * » : les pages de la personne sont réglées prénom par prénom, sans pages par défaut.
-    return [...new Set(["accueil", "parametres"].concat(extra["*"] ? [] : base, Object.keys(extra).filter(k => k !== "*" && (!extra[k] || extra[k] > now))))].filter(v => v === "accueil" || v === "parametres" || VIEW_COLLS[v]);
+    return withDerived([...new Set(["accueil", "parametres"].concat(extra["*"] ? [] : base, Object.keys(extra).filter(k => k !== "*" && (!extra[k] || extra[k] > now))))].filter(v => v === "accueil" || v === "parametres" || VIEW_COLLS[v]));
   }
   const ownerOnly = (req, res, next) => req.user && req.user.role === "owner" ? next() : res.status(403).json({ error: "Réservé aux personnes qui ont l’accès complet." });
 
