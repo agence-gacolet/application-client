@@ -115,7 +115,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     await majAuto(id, { etat: "manuel", rejetePar: req.user.name, rejeteAt: iso(), motif: String((req.body || {}).motif || "").slice(0, 500) }); res.json({ ok: true });
   }));
   // Approuver : la correction part dans Metricool (même publication, nouvelle légende et/ou nouveau média), puis retourne chez le client dans « À valider »
-  app.post("/api/g-retours/:id/approuver", auth, garde(async (req, res, id, d) => {
+  const approuverRoute = garde(async (req, res, id, d) => {
     const a = d.auto || {}; if (a.etat !== "proposée") return res.status(400).json({ error: "Aucune proposition à approuver." });
     const texte = typeof (req.body || {}).texte === "string" && req.body.texte.trim() ? req.body.texte.trim().slice(0, 2200) : a.texte || "";
     const blog = await blogDe(d.clientId); if (!blog) return res.status(400).json({ error: "Pas de marque Metricool pour ce client." });
@@ -123,6 +123,9 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     if (!p) return res.status(404).json({ error: "Publication introuvable dans Metricool (déplacée, supprimée ou déjà modifiée à la main)." });
     const corps = Object.assign({}, p);
     if (texte) corps.text = texte;
+    // Renvoi en vérification Metricool tout seul (Matis, 07/12/2026) : mêmes relecteurs qu'avant, sinon le courriel de la fiche client
+    const relecteurs = await relecteursDe(p, d.client);
+    if (relecteurs.length) { corps.draft = false; corps.postApprovalData = verifData(relecteurs); }
     if ((a.medias || []).length) { corps.media = a.medias.map(u => base(req) + u); corps.mediaAltText = (p.mediaAltText || []).slice(0, corps.media.length); }
     const q = { blogId: blog };
     await ctx().mc("PUT", "/v2/scheduler/posts/" + String(p.id), q, corps);
@@ -130,10 +133,92 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     let nouvel = String(p.id); try { const { tous } = await postBrut(blog, d.postId, d.date); const n = tous.find(x => x.uuid && x.uuid === p.uuid); if (n) nouvel = String(n.id); } catch (e) {}
     try { require("./metricool").forget(blog); } catch (e) {}
     if (nouvel !== String(p.id)) { const rv = await current("_prodrev", "mc" + p.id); if (rv) { await put("_prodrev", "mc" + nouvel, rv); await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", ["mc" + p.id]); } }
-    const enVerif = !!(p.postApprovalData && p.postApprovalData.approvalStatus);
-    await maj(id, { traite: true, traitePar: req.user.name, traiteAt: iso(), metricool: enVerif ? "à reporter : corrigée, à renvoyer en vérification dans Metricool" : "corrigée et renvoyée au client",
+    const enVerif = relecteurs.length > 0;
+    await maj(id, { traite: true, traitePar: req.user.name, traiteAt: iso(), metricool: enVerif ? "corrigée et renvoyée en vérification à " + relecteurs.join(", ") : "corrigée et renvoyée au client",
       auto: Object.assign({}, a, { etat: "renvoyée", texte, approuvePar: req.user.name, approuveAt: iso(), nouveauPost: "mc" + nouvel }) });
     if (app.locals.pushClient) app.locals.pushClient(d.clientId, { title: "Agence Gacolet", body: "La publication corrigée « " + String(d.titre || "").slice(0, 60) + " » attend votre accord.", url: "/#valider", tag: "val-" + nouvel, type: "valider" }).catch(() => {});
     res.json({ ok: true, post: "mc" + nouvel, verification: enVerif });
+  });
+  app.post("/api/g-retours/:id/approuver", auth, approuverRoute);
+
+  // ---------- Vérification Metricool (Matis, 07/12/2026 : les clients valident par le courriel de Metricool) ----------
+  const mailOk = m => /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/i.test(String(m || "").trim());
+  const verifData = mails => ({ approvalCriteria: "any", saveData: true, sendMailToReviewers: true, approvalEvents: mails.map(m => ({ reviewerId: null, reviewerMail: m, status: "pending" })), anonymousReviewerLanguage: "fr" });
+  async function relecteursDe(p, client) {
+    const ev = ((p && p.postApprovalData && p.postApprovalData.approvalEvents) || []).filter(e => !e.deleted).map(e => String(e.reviewerMail || "").toLowerCase()).filter(mailOk);
+    if (ev.length) return [...new Set(ev)];
+    const docs = ctx().docsOf ? await ctx().docsOf("clients") : [], n = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+    const f = docs.find(c => n(c.name) === n(client)); return f && mailOk(f.email) ? [String(f.email).trim().toLowerCase()] : [];
+  }
+  // Note laissée par le client avec son refus
+  async function noteRefus(blog, p) {
+    try { const j = await ctx().mc("GET", "/v2/scheduler/posts/" + String(p.id) + "/notes", { blogId: blog }); const arr = Array.isArray(j) ? j : (j && j.data) || [];
+      const s = arr.map(x => String(x.content || x.text || x.noteContent || "").trim()).filter(Boolean); return s[s.length - 1] || ""; } catch (e) { return ""; }
+  }
+  // Un refus dans Metricool devient un retour, comme une demande faite dans l'espace client : file des corrections, puis approbation de l'équipe
+  async function refusMetricool(blog, client, p, opts = {}) {
+    const a = p.postApprovalData || {}; if (a.approvalStatus !== "rejected") return null;
+    const ev = (a.approvalEvents || []).filter(e => e.status === "rejected" && !e.deleted).sort((x, y) => String(y.updatedDate || "").localeCompare(String(x.updatedDate || "")))[0] || {};
+    const cle = (String(p.uuid || p.id) + "_" + String(ev.updatedDate || ev.id || "")).replace(/[^\w-]/g, "_").slice(0, 120);
+    if (await current("_mcrefus", cle)) return null;
+    await put("_mcrefus", cle, { at: iso(), post: String(p.id) });
+    if (opts.amorce) return null;   // premier passage : les refus déjà là avant cette version ne deviennent pas des retours
+    const note = (await noteRefus(blog, p)) || String(ev.note || ev.noteContent || "") || "Modification demandée dans Metricool, sans précision.";
+    const date = String((p.publicationDate && p.publicationDate.dateTime) || "").slice(0, 16);
+    const titre = String(p.text || "").split("\n").find(l => l.trim()) || "Publication";
+    const ins = await db.run("INSERT INTO decisions (client_id, post_id, post_title, post_date, status, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)", [client.id, "mc" + p.id, titre.slice(0, 200), date, "mod", note.slice(0, 2000), 0, iso()]);
+    const d = { decisionId: ins.id, client: client.name, clientId: client.id, postId: "mc" + p.id, titre: titre.slice(0, 200), date, statut: "mod", note: note.slice(0, 2000),
+      qui: String(ev.reviewerMail || "client") + " (Metricool)", at: iso(), metricool: "refusée dans Metricool", traite: false, source: "metricool", auto: { etat: "attente", at: iso() } };
+    if (app.locals.retourClient && !opts.silencieux) await app.locals.retourClient(d); else await put("retours", "d" + ins.id, d);
+    return "d" + ins.id;
+  }
+  async function guetteRefus(seul, silencieux) {
+    const amorce = !seul && !(await current("_mcrefus", "_amorce"));
+    const cs = await db.all("SELECT id, name, metricool_blog_id FROM clients WHERE active = 1 AND metricool_blog_id <> ''"), crees = [];
+    for (const c of cs) { if (seul && String(c.metricool_blog_id) !== String(seul)) continue;
+      const a = new Date(Date.now() - 7 * 86400000), b = new Date(Date.now() + 90 * 86400000);
+      let arr = []; try { const j = await ctx().mc("GET", "/v2/scheduler/posts", { blogId: String(c.metricool_blog_id), start: day(a) + "T00:00:00", end: day(b) + "T23:59:59", timezone: "Europe/Paris" }); arr = Array.isArray(j) ? j : (j && j.data) || []; } catch (e) { continue; }
+      for (const p of arr) { try { const r = await refusMetricool(String(c.metricool_blog_id), c, p, { amorce, silencieux }); if (r) crees.push(r); } catch (e) { console.error("refus Metricool", e.message); } } }
+    if (amorce) await put("_mcrefus", "_amorce", { at: iso() });
+    return crees;
+  }
+  // En continu : toutes les 3 minutes
+  setInterval(() => { if (process.env.METRICOOL_USER_TOKEN) guetteRefus().catch(e => console.error("guette refus", e.message)); }, 180000).unref();
+
+  // Banc d'essai complet sur la marque d'essai : envoi en vérification, refus avec note, retour créé, correction, renvoi en vérification, ménage
+  app.post("/api/g-essai-retours", auth, wrap(async (req, res) => {
+    if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
+    const BLOG = "6875110", MAIL = "agencegacolet@gmail.com", out = { etapes: [] }, pas = (n, ok, info) => out.etapes.push({ etape: n, ok: !!ok, info: info || "" });
+    const cl = await db.one("SELECT id, name FROM clients WHERE metricool_blog_id = ?", [BLOG]);
+    if (!cl) return res.status(400).json({ error: "Aucun client relié à la marque d'essai." });
+    let p0, id, retourId;
+    try {
+      const info = { publicationDate: { dateTime: "2026-12-21T21:00:00", timezone: "Europe/Paris" }, text: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R", providers: [{ network: "instagram" }],
+        media: [base(req) + "/icon-512.png"], autoPublish: true, draft: false, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] },
+        instagramData: { type: "POST", showReelOnFeed: true }, postApprovalData: verifData([MAIL]) };
+      const r = await ctx().mc("POST", "/v2/scheduler/posts", { blogId: BLOG }, info); id = String((r && (r.id || (r.data && r.data.id))) || "");
+      p0 = (await postBrut(BLOG, id, "2026-12-21")).post;
+      pas("1. envoi en vérification", p0 && p0.postApprovalData && p0.postApprovalData.approvalStatus === "pending", p0 ? (p0.postApprovalData || {}).approvalStatus : "introuvable");
+      const ev = ((p0 && p0.postApprovalData && p0.postApprovalData.approvalEvents) || [])[0] || {};
+      await ctx().mc("PUT", "/v2/scheduler/posts/" + id + "/approvals", { blogId: BLOG }, { postUuid: p0.uuid, reviewerId: ev.reviewerId, status: "rejected", noteContent: "Essai : ajouter le numéro de téléphone" });
+      const p1 = (await postBrut(BLOG, id, "2026-12-21")).tous.find(x => x.uuid === p0.uuid);
+      pas("2. refus du client avec note", p1 && p1.postApprovalData && p1.postApprovalData.approvalStatus === "rejected", p1 ? (p1.postApprovalData || {}).approvalStatus + ", relecteur " + (ev.reviewerId == null ? "sans identifiant" : "identifiant " + ev.reviewerId) : "introuvable");
+      const crees = await guetteRefus(BLOG, true); retourId = crees[0];
+      const rt = retourId ? await current("retours", retourId) : null;
+      pas("3. retour créé dans l'appli", !!rt, rt ? "note : « " + rt.note + " », état " + (rt.auto || {}).etat : "aucun");
+      if (rt) {
+        await majAuto(retourId, { etat: "proposée", texte: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R corrigée 04 00 00 00 00" });
+        const fauxReq = { user: req.user, body: {}, params: { id: retourId }, get: req.get.bind(req), protocol: req.protocol };
+        const rep = await new Promise(resolve => { const fauxRes = { status(c) { this.c = c; return this; }, json(j) { resolve(Object.assign({ code: this.c || 200 }, j)); } }; approuverRoute(fauxReq, fauxRes); });
+        pas("4. correction approuvée", rep.ok, rep.error || rep.post || "");
+        const p2 = (await postBrut(BLOG, id, "2026-12-21")).tous.find(x => x.uuid === p0.uuid);
+        pas("5. renvoyée en vérification avec le nouveau texte", p2 && /corrigée/.test(p2.text || "") && p2.postApprovalData && p2.postApprovalData.approvalStatus === "pending",
+          p2 ? "texte corrigé : " + /corrigée/.test(p2.text || "") + ", vérification : " + ((p2.postApprovalData || {}).approvalStatus || "aucune") + ", brouillon : " + !!p2.draft : "introuvable");
+      }
+    } catch (e) { pas("erreur", false, String(e.message || e).slice(0, 300)); }
+    // Ménage : publications d'essai de la marque, retour et décision d'essai
+    try { const { tous } = await postBrut(BLOG, id || "0", "2026-12-21"); for (const x of tous.filter(x => /ESSAI AUTOMATIQUE AGENCE GACOLET/.test(x.text || ""))) await ctx().mc("DELETE", "/v2/scheduler/posts/" + x.id, { blogId: BLOG }); pas("6. ménage Metricool", true); } catch (e) { pas("6. ménage Metricool", false, e.message); }
+    if (retourId) { await db.run("UPDATE docs SET deleted = 1 WHERE col = 'retours' AND id = ?", [retourId]); await db.run("DELETE FROM decisions WHERE id = ?", [Number(retourId.slice(1))]).catch(() => {}); }
+    out.ok = out.etapes.every(e => e.ok); res.json(out);
   }));
 };
