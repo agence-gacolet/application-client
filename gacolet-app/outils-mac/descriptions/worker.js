@@ -224,4 +224,29 @@ async function retoursTick() {
   catch (e) { if (/ 404 /.test(e.message)) { if (!retoursAbsents) log("retours : pas encore sur le serveur"); retoursAbsents = true; } else log("retours illisibles :", e.message); }
   finally { setTimeout(retoursTick, 30000); }
 }
-log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000);
+// Réponses proposées de la messagerie (Matis, 07/12/2026) : deux réponses par conversation, avec l'abonnement Claude.
+// Toutes les 10 s ; le serveur prépare tout le texte de la demande.
+async function reponse(it) {
+  const t0 = Date.now(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "gacolet-rep-"));
+  try {
+    await api("POST", "/api/g-inbox/file/" + it.id + "/claim");
+    const consigne = it.texte + "\n\nRéponds uniquement par un objet JSON, sans texte autour : {\"propositions\": [\"…\", \"…\"]} avec deux réponses complètes et différentes.";
+    const out = await run("claude", ["-p", consigne, "--output-format", "json"], { cwd: dir, timeout: 180000, env: await envClaude() });
+    const j = JSON.parse(out) || {}; if (j.is_error) throw new Error(String(j.result || "Claude a échoué.").slice(0, 200));
+    const props = (json(j.result, "propositions").propositions || []).map(x => String(x).trim()).filter(Boolean).slice(0, 2);
+    if (!props.length) throw new Error("Claude n'a rien proposé.");
+    await api("POST", "/api/g-inbox/file/" + it.id, { propositions: props });
+    log("réponses faites", it.id, it.client, Math.round((Date.now() - t0) / 1000) + " s");
+  } catch (e) {
+    if (/Déjà prise|409/.test(e.message)) return;
+    log("réponses en échec", it.id, e.message);
+    await api("POST", "/api/g-inbox/file/" + it.id, { error: "Le Mac n'a pas pu écrire les réponses : " + e.message.slice(0, 200) }).catch(() => {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+async function reponsesTick() {
+  try { const q = await api("GET", "/api/g-inbox/file"); await Promise.all((q.items || []).slice(0, 3).map(reponse)); }
+  catch (e) { if (!/404/.test(e.message)) log("file des réponses illisible :", e.message); }
+  finally { setTimeout(reponsesTick, 10000); }
+}
+
+log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000); setTimeout(reponsesTick, 3000);

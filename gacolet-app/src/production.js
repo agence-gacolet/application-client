@@ -271,28 +271,61 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
   }));
 
   // Réponses proposées par Claude (Matis, 07/12/2026 : « proposer des réponses automatiques, qu'on peut valider ou modifier »)
+  // Réponses proposées (Matis, 07/12/2026 : « par le Mac mini ») : sans clé Claude payante, la demande part dans une file (_repq)
+  // que le Mac mini de l'agence relève toutes les 10 s (outils-mac/descriptions/worker.js) et traite avec l'abonnement Claude.
+  // Une demande par conversation et par dernier message : rouvrir la conversation redonne les mêmes propositions sans refaire le travail.
+  const REP_SYSTEME = "Tu réponds, au nom d'une entreprise cliente de l'Agence Gacolet, aux messages privés et aux commentaires reçus sur ses réseaux sociaux. "
+    + "Tu écris comme l'entreprise elle-même (jamais au nom de l'agence), au ton du client, en français, brièvement (une à trois phrases ; un commentaire public appelle une réponse plus courte qu'un message privé). "
+    + "Règles : un émoji au plus, pas de tiret long, pas de formule toute faite, pas de marque d'écriture automatique, aucune promesse de prix, de délai ou de disponibilité, aucun chiffre inventé. "
+    + "Si la demande appelle un devis ou des détails, invite à écrire ou appeler avec les coordonnées connues. Si le message est une prospection, une arnaque ou hors sujet, propose une réponse polie et courte ou rien.";
+  const nettoieProps = l => (Array.isArray(l) ? l : []).map(x => String(x).trim().slice(0, 1000)).filter(Boolean).slice(0, 2);
   app.post("/api/g-inbox/proposer", auth, wrap(async (req, res) => {
-    const b = req.body || {}, name = String(b.client || "").slice(0, 120);
-    if (!process.env.ANTHROPIC_API_KEY) return res.status(400).json({ error: "La clé Claude n’est pas sur le serveur." });
-    const fil = (Array.isArray(b.messages) ? b.messages : []).slice(-8).map(m => (m.self ? name : (m.who || "La personne")) + " : " + String(m.text || "").slice(0, 600)).join("\n");
+    const b = req.body || {}, name = String(b.client || "").slice(0, 120), msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-8);
+    const fil = msgs.map(m => (m.self ? name : (m.who || "La personne")) + " : " + String(m.text || "").slice(0, 600)).join("\n");
     if (!name || !fil) return res.status(400).json({ error: "Rien à quoi répondre." });
     const { fiche, strat } = await clientContext(name);
-    const system = "Tu réponds, au nom d'une entreprise cliente de l'Agence Gacolet, aux messages privés et aux commentaires reçus sur ses réseaux sociaux. "
-      + "Tu écris comme l'entreprise elle-même (jamais au nom de l'agence), au ton du client, en français, brièvement (une à trois phrases ; un commentaire public appelle une réponse plus courte qu'un message privé). "
-      + "Règles : un émoji au plus, pas de tiret long, pas de formule toute faite, pas de marque d'écriture automatique, aucune promesse de prix, de délai ou de disponibilité, aucun chiffre inventé. "
-      + "Si la demande appelle un devis ou des détails, invite à écrire ou appeler avec les coordonnées connues. Si le message est une prospection, une arnaque ou hors sujet, propose une réponse polie et courte ou rien.";
     const ctx = "Entreprise : " + name + "\nÀ retenir : " + (fiche.remember || "") + "\nCoordonnées : " + [fiche.tel, fiche.email, fiche.address].filter(Boolean).join(" · ") + "\n\nStratégie (extrait) :\n" + String(strat || "").slice(0, 3000);
     const quoi = b.kind === "comment" ? "Commentaire public sous la publication : « " + String((b.post && b.post.text) || "").slice(0, 400) + " »" : "Message privé";
+    const demande = ctx + "\n\n" + quoi + " sur " + String(b.network || "") + ".\nÉchange :\n" + fil + "\n\nÉcris deux réponses possibles, différentes, à envoyer telles quelles.";
+    if (!process.env.ANTHROPIC_API_KEY) {
+      const cle = require("crypto").createHash("sha1").update(name + "|" + String(b.id || "") + "|" + fil).digest("hex").slice(0, 20), id = "r" + cle;
+      const deja = await current("_repq", id);
+      if (deja && deja.status === "done") return res.json({ propositions: deja.propositions || [] });
+      if (!deja || deja.status === "error") await put("_repq", id, { client: name, texte: REP_SYSTEME + "\n\n" + demande, status: "wait", at: new Date().toISOString(), by: (req.user && req.user.name) || "" });
+      return res.json({ queued: id, mac: Date.now() - workerSeen < 120000 });
+    }
     const client = new Anthropic();
     const r = await client.beta.messages.create({
       model: "claude-opus-5-5", max_tokens: 1500, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-      system, output_config: { effort: "low", format: { type: "json_schema", schema: { type: "object", properties: { propositions: { type: "array", items: { type: "string" } } }, required: ["propositions"], additionalProperties: false } } },
-      messages: [{ role: "user", content: ctx + "\n\n" + quoi + " sur " + String(b.network || "") + ".\nÉchange :\n" + fil + "\n\nÉcris deux réponses possibles, différentes, à envoyer telles quelles." }],
+      system: REP_SYSTEME, output_config: { effort: "low", format: { type: "json_schema", schema: { type: "object", properties: { propositions: { type: "array", items: { type: "string" } } }, required: ["propositions"], additionalProperties: false } } },
+      messages: [{ role: "user", content: demande }],
     });
     if (r.stop_reason === "refusal") return res.status(422).json({ error: "Claude a refusé cette demande." });
     const txt = (r.content || []).filter(x => x.type === "text").map(x => x.text).join("");
     let props = []; try { props = JSON.parse(txt).propositions || []; } catch (e) { props = [txt]; }
-    res.json({ propositions: props.slice(0, 2).map(x => String(x).trim()).filter(Boolean) });
+    res.json({ propositions: nettoieProps(props) });
+  }));
+  app.get("/api/g-inbox/proposer/:id", auth, wrap(async (req, res) => {
+    const q = await current("_repq", String(req.params.id)); if (!q) return res.status(404).json({ error: "Demande introuvable." });
+    res.json({ status: q.status, propositions: q.propositions || [], error: q.error || "", mac: Date.now() - workerSeen < 120000 });
+  }));
+  // Côté Mac mini : la file, la prise (pas de travail en double), le résultat
+  app.get("/api/g-inbox/file", macAuth, wrap(async (req, res) => {
+    if (req.get("x-desc-key")) workerSeen = Date.now();
+    const list = (await docsOf("_repq")).filter(q => q.status === "wait" || (q.status === "run" && Date.now() - Date.parse(q.runAt || 0) > 300000))
+      .filter(q => Date.now() - Date.parse(q.at || 0) < 6 * 3600000).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(0, 10);
+    res.json({ items: list.map(q => ({ id: q.id, client: q.client, texte: q.texte })) });
+  }));
+  app.post("/api/g-inbox/file/:id/claim", macAuth, wrap(async (req, res) => {
+    const id = String(req.params.id), q = await current("_repq", id); if (!q) return res.status(404).json({ error: "Demande introuvable." });
+    if (q.status === "done" || (q.status === "run" && Date.now() - Date.parse(q.runAt || 0) < 300000)) return res.status(409).json({ error: "Déjà prise." });
+    await put("_repq", id, Object.assign(q, { status: "run", runAt: new Date().toISOString() })); res.json({ ok: true });
+  }));
+  app.post("/api/g-inbox/file/:id", macAuth, wrap(async (req, res) => {
+    const id = String(req.params.id), q = await current("_repq", id); if (!q) return res.status(404).json({ error: "Demande introuvable." });
+    if ((req.body || {}).error) { await put("_repq", id, Object.assign(q, { status: "error", error: String(req.body.error).slice(0, 300) })); return res.json({ ok: true }); }
+    const props = nettoieProps((req.body || {}).propositions); if (!props.length) return res.status(400).json({ error: "Aucune proposition." });
+    await put("_repq", id, Object.assign(q, { status: "done", propositions: props, doneAt: new Date().toISOString() })); res.json({ ok: true });
   }));
 
   // Programmation dans Metricool (Instagram et Facebook) ; le média est servi par l'appli à une adresse publique impossible à deviner
