@@ -134,18 +134,36 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     try { require("./metricool").forget(blog); } catch (e) {}
     if (nouvel !== String(p.id)) { const rv = await current("_prodrev", "mc" + p.id); if (rv) { await put("_prodrev", "mc" + nouvel, rv); await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", ["mc" + p.id]); } }
     const enVerif = relecteurs.length > 0;
-    await maj(id, { traite: true, traitePar: req.user.name, traiteAt: iso(), metricool: enVerif ? "corrigée et renvoyée en vérification à " + relecteurs.join(", ") : "corrigée et renvoyée au client",
+    await maj(id, { traite: true, traitePar: req.user.name, traiteAt: iso(), metricool: enVerif ? "corrigée et renvoyée en vérification à " + relecteurs.map(r => r.startsWith("id:") ? "l'agence" : r).join(", ") : "corrigée et renvoyée au client",
       auto: Object.assign({}, a, { etat: "renvoyée", texte, approuvePar: req.user.name, approuveAt: iso(), nouveauPost: "mc" + nouvel }) });
     if (app.locals.pushClient) app.locals.pushClient(d.clientId, { title: "Agence Gacolet", body: "La publication corrigée « " + String(d.titre || "").slice(0, 60) + " » attend votre accord.", url: "/#valider", tag: "val-" + nouvel, type: "valider" }).catch(() => {});
     res.json({ ok: true, post: "mc" + nouvel, verification: enVerif });
   });
   app.post("/api/g-retours/:id/approuver", auth, approuverRoute);
 
+  // Aperçu du post de chaque retour (image ou vidéo, texte), comme dans Metricool (Matis, 07/12/2026). Gardé 10 min.
+  const apercuCache = new Map();
+  app.get("/api/g-retours-apercus", auth, wrap(async (req, res) => {
+    if (!(await peut(req.user))) return res.status(403).json({ error: "Accès refusé" });
+    const rows = await db.all("SELECT id, data FROM docs WHERE col = 'retours' AND deleted = 0");
+    const docs = rows.map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return null; } }).filter(d => d && d.postId)
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 80);
+    const out = {}, frais = Date.now() - 600000;
+    for (const d of docs) {
+      const c = apercuCache.get(d.id); if (c && c.t > frais) { if (c.v) out[d.id] = c.v; continue; }
+      let v = null;
+      try { const blog = await blogDe(d.clientId); if (blog) { const { post: p } = await postBrut(blog, d.postId, d.date);
+        if (p) v = { media: (p.media || []).map(u => /^\/f\//.test(u) ? base(req) + u : u)[0] || "", texte: String(p.text || "").slice(0, 600), type: typeDe(p), reseaux: (p.providers || []).map(x => x.network) }; } } catch (e) { v = null; }
+      apercuCache.set(d.id, { t: Date.now(), v }); if (v) out[d.id] = v;
+    }
+    res.json(out);
+  }));
+
   // ---------- Vérification Metricool (Matis, 07/12/2026 : les clients valident par le courriel de Metricool) ----------
   const mailOk = m => /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/i.test(String(m || "").trim());
-  const verifData = mails => ({ approvalCriteria: "any", saveData: true, sendMailToReviewers: true, approvalEvents: mails.map(m => ({ reviewerId: null, reviewerMail: m, status: "pending" })), anonymousReviewerLanguage: "fr" });
+  const verifData = mails => ({ approvalCriteria: "any", saveData: true, sendMailToReviewers: true, approvalEvents: mails.map(m => /^id:\d+$/.test(m) ? { reviewerId: Number(m.slice(3)), reviewerMail: null, status: "pending" } : { reviewerId: null, reviewerMail: m, status: "pending" }), anonymousReviewerLanguage: "fr" });
   async function relecteursDe(p, client) {
-    const ev = ((p && p.postApprovalData && p.postApprovalData.approvalEvents) || []).filter(e => !e.deleted).map(e => String(e.reviewerMail || "").toLowerCase()).filter(mailOk);
+    const ev = ((p && p.postApprovalData && p.postApprovalData.approvalEvents) || []).filter(e => !e.deleted).map(e => mailOk(String(e.reviewerMail || "")) ? String(e.reviewerMail).toLowerCase() : e.reviewerId != null ? "id:" + e.reviewerId : "").filter(Boolean);
     if (ev.length) return [...new Set(ev)];
     const docs = ctx().docsOf ? await ctx().docsOf("clients") : [], n = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
     const f = docs.find(c => n(c.name) === n(client)); return f && mailOk(f.email) ? [String(f.email).trim().toLowerCase()] : [];
@@ -195,7 +213,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     try {
       const info = { publicationDate: { dateTime: "2026-12-21T21:00:00", timezone: "Europe/Paris" }, text: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R", providers: [{ network: "instagram" }],
         media: [base(req) + "/icon-512.png"], autoPublish: true, draft: false, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] },
-        instagramData: { type: "POST", showReelOnFeed: true }, postApprovalData: verifData([MAIL]) };
+        instagramData: { type: "POST", showReelOnFeed: true }, postApprovalData: verifData(["id:" + process.env.METRICOOL_USER_ID]) };
       const r = await ctx().mc("POST", "/v2/scheduler/posts", { blogId: BLOG }, info); id = String((r && (r.id || (r.data && r.data.id))) || "");
       p0 = (await postBrut(BLOG, id, "2026-12-21")).post;
       pas("1. envoi en vérification", p0 && p0.postApprovalData && p0.postApprovalData.approvalStatus === "pending", p0 ? (p0.postApprovalData || {}).approvalStatus : "introuvable");
