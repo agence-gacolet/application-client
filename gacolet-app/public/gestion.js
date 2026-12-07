@@ -202,7 +202,7 @@ function openForm(o){
       else if (fd.type === "select"){ inp = el("select"); (fd.options||[]).forEach(x => { const op = el("option", null, Array.isArray(x) ? x[1] : x); op.value = Array.isArray(x) ? x[0] : x; inp.appendChild(op); }); inp.value = v[fd.k] != null ? v[fd.k] : ((fd.options||[])[0] && (Array.isArray(fd.options[0]) ? fd.options[0][0] : fd.options[0])); }
       else if (fd.type === "check"){ inp = el("input"); inp.type = "checkbox"; inp.checked = !!v[fd.k]; }
       else if (fd.type === "files"){ inp = filesField(v[fd.k] || [], id); }
-      else if (fd.type === "who"){ inp = el("div","chips"); const set = new Set(v[fd.k] || []); inp._get = () => PEOPLE.filter(p => set.has(p)); PEOPLE.forEach(p => { const b = el("button","chip",p); b.type = "button"; b.setAttribute("aria-pressed", String(set.has(p))); b.onclick = () => { set.has(p) ? set.delete(p) : set.add(p); b.setAttribute("aria-pressed", String(set.has(p))); }; inp.appendChild(b); }); }
+      else if (fd.type === "who"){ inp = el("div","chips"); const set = new Set(v[fd.k] || []), gens = fd.options || PEOPLE; inp._get = () => gens.filter(p => set.has(p)); gens.forEach(p => { const b = el("button","chip",p); b.type = "button"; b.setAttribute("aria-pressed", String(set.has(p))); b.onclick = () => { set.has(p) ? set.delete(p) : set.add(p); b.setAttribute("aria-pressed", String(set.has(p))); }; inp.appendChild(b); }); }
       else { inp = el("input"); inp.type = fd.type || "text"; inp.value = v[fd.k] != null ? v[fd.k] : ""; if (fd.ph) inp.placeholder = fd.ph; if (fd.list){ const dl = el("datalist"); dl.id = id+"-l"; fd.list.forEach(x => { const op = el("option"); op.value = x; dl.appendChild(op); }); f.appendChild(dl); inp.setAttribute("list", dl.id); } }
       if (fd.type !== "who" && fd.type !== "files") inp.id = id;
       inputs[fd.k] = inp;
@@ -289,7 +289,7 @@ function openFacts(o){
   openModal(m => {
     const t = el("h3", null, o.title); t.id = "mtitle"; m.appendChild(t);
     if (o.client) m.appendChild(clientTag(o.client));
-    const it = ITEM_FOR_TASK; ITEM_FOR_TASK = null; const qk = (o.quick || []).slice(); if (it){ const tk = itemTaskOf(it); qk.push([tk ? "Déjà en tâche (" + tk.who + ")" : "En faire une tâche", () => tk ? openTask(tk) : itemToTask(it)]); }
+    const it = ITEM_FOR_TASK; ITEM_FOR_TASK = null; const qk = (o.quick || []).slice(); if (it){ const tk = itemTaskOf(it); qk.push([tk ? "Déjà en tâche (" + quiTxt(tk) + ")" : "En faire une tâche", () => tk ? openTask(tk) : itemToTask(it)]); }
     if (qk.length && writable()){ const q = el("div","quick"); qk.forEach(([label, fn]) => { const b = el("button","btn sm", label); b.onclick = fn; q.appendChild(b); }); m.appendChild(q); }
     const dl = el("dl","facts");
     o.facts.forEach(([k,v]) => { if (v == null || v === "") return; dl.append(el("dt",null,k)); const dd = el("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v; dl.append(dd); });
@@ -313,6 +313,9 @@ function lateDays(date){ if (!isISO(date)) return 0; const n = diffDays(date, to
 function lateClass(n){ return n >= 14 ? 3 : n >= 7 ? 2 : n >= 3 ? 1 : 0; }
 function latePill(n){ if (!n) return el("span"); return el("span","pill l"+(lateClass(n)||"0"), n+" j"); }
 const openTasks = () => S.d.tasks.filter(t => !t.done);
+// Personnes d’une tâche : « who » (la première) et « whos » (toutes), plusieurs personnes possibles (Matis, 07/12/2026)
+const quiT = t => [...new Set([t && t.who, ...((t && Array.isArray(t.whos)) ? t.whos : [])].map(x => String(x || "").trim()).filter(Boolean))];
+const quiTxt = t => quiT(t).join(", ") || "À attribuer";
 
 /* Commercial : rythme J+3, J+7, J+14, J+30 */
 function relanceN(r){ const m = /(\d+)\s*sur\s*4/.exec(r||""); return m ? Number(m[1]) : 0; }
@@ -369,7 +372,7 @@ function agendaItems(){
   if (L.has("events")) S.d.events.forEach(e => { if (!S.ui.agTypes.includes(e.type) || !isISO(e.date)) return; const rec = e.repeat && e.repeat !== "none";
     evOccur(e).forEach(o => out.push({k:"events", date:o.date, occ:o.occ, multi:o.multi, time: o.multi && !o.first ? "" : e.time||"", end: o.multi ? "" : e.end||"", client:e.client, label:e.title||e.type, who:e.who||[], ref:e,
       cls:"ev t-"+e.type+" s-"+(e.status||"Prévu")+(o.multi ? " multi"+(o.first ? " mstart" : "")+(o.last ? " mend" : "") : "")+(rec ? " rec" : ""), meta:[e.type, e.place, rec ? REPEAT_L[e.repeat] : "", (e.files||[]).length ? plural(e.files.length,"fichier") : ""].filter(Boolean).join(", "), tag:e.status||"Prévu"})); });
-  if (L.has("tasks")) openTasks().forEach(t => { if (!isISO(t.date)) return; const late = lateDays(t.date) > 0; out.push({k:"tasks", date: t.date, client:t.client, label:t.title, who:[t.who], ref:t, cls:"ev k-task"+(late?" late":""), meta:"Tâche, "+t.who, tag:late ? lateDays(t.date)+" j de retard" : "Tâche"}); });
+  if (L.has("tasks")) openTasks().forEach(t => { if (!isISO(t.date)) return; const late = lateDays(t.date) > 0; out.push({k:"tasks", date: t.date, client:t.client, label:t.title, who:quiT(t), ref:t, cls:"ev k-task"+(late?" late":""), meta:"Tâche, "+quiTxt(t), tag:late ? lateDays(t.date)+" j de retard" : "Tâche"}); });
   if (L.has("relances")) S.d.commercial.filter(coMine).forEach(c => { if (!isISO(c.nextDate)) return; out.push({k:"relances", date:c.nextDate, client:c.company, label:c.nextAction||"Relance", who:[coOwner(c)], ref:c, cls:"ev k-relance", meta:"Commercial, "+(c.stage||""), tag:c.kind}); });
   if (L.has("cevents")) S.d.cevents.forEach(e => { if (!isISO(e.date)) return; out.push({k:"cevents", date:e.date, client:e.client, label:e.subject, who:["Clara"], ref:e, cls:"ev k-cevent", meta:"Temps fort, préparer avant le "+fmtD(prepBy(e)), tag:e.piste ? "Piste" : (e.done ? "Fait" : "Temps fort")}); });
   if (L.has("keydates")) S.d.keydates.forEach(k => { if (!isISO(k.date)) return; out.push({k:"keydates", date:k.date, client:"", label:k.label, who:[], ref:k, cls:"ev k-keydate", meta:k.forWhom||"", tag:"Date clé"}); });
@@ -468,7 +471,7 @@ function editEvent(e){
 /* Tâches */
 function openTask(t){
   openFacts({ title: t.title, client: t.client,
-    facts: [["Qui", t.who],["Catégorie", POLE[poleOf(t)] || t.pole],["À rendre le", t.date ? fmtDL(t.date)+" "+t.date.slice(0,4) : "Sans date"],["À poster le", isISO(t.postDate) ? fmtDL(t.postDate)+" "+t.postDate.slice(0,4)+(t.client ? ", dans le calendrier éditorial de "+t.client : "") : ""],["Retard", lateDays(t.date) && !t.done ? lateDays(t.date)+" jours" : ""],["Fait", t.done ? "Oui, le "+fmtFR(t.doneAt) : ""],["Note", t.note]],
+    facts: [["Qui", quiTxt(t)],["Catégorie", POLE[poleOf(t)] || t.pole],["À rendre le", t.date ? fmtDL(t.date)+" "+t.date.slice(0,4) : "Sans date"],["À poster le", isISO(t.postDate) ? fmtDL(t.postDate)+" "+t.postDate.slice(0,4)+(t.client ? ", dans le calendrier éditorial de "+t.client : "") : ""],["Retard", lateDays(t.date) && !t.done ? lateDays(t.date)+" jours" : ""],["Fait", t.done ? "Oui, le "+fmtFR(t.doneAt) : ""],["Note", t.note]],
     quick: t.done ? [["Rouvrir la tâche", () => patch("tasks", t.id, {done:false, doneAt:""}).then(closeModal)]] :
       [["C’est fait", () => patch("tasks", t.id, {done:true, doneAt:today()}).then(() => { closeModal(); toast("Tâche faite."); })],
        ["Décaler à demain", () => patch("tasks", t.id, {date:addDays(today(),1)}).then(closeModal)],
@@ -478,10 +481,12 @@ function openTask(t){
 }
 /* Message privé « Nouvelle tâche » avec bouton « Aller à la tâche » */
 async function taskNotify(id, b, isNew){
-  const me = S.me || "Gabriel", to = b.who;
-  if (!id || !to || to === me || !(S.team || []).some(x => x.name === to && x.role)) { toast(to === me ? "Tâche pour toi : pas de message envoyé." : "Personne à prévenir introuvable : pas de message envoyé."); return; }
-  const k = dmKey(me, to), txt = (isNew ? "Nouvelle tâche pour toi : " : "Tâche mise à jour : ") + b.title + (b.client ? " (" + b.client + ")" : "") + (isISO(b.date) ? ", à rendre le " + fmtDL(b.date) : "") + (b.note ? "\n" + b.note : "");
-  try { await save("messages", null, { ch: k, who: me, text: txt, task: id, at: new Date().toISOString() }); S.ui.dmOpen = [...new Set((S.ui.dmOpen || []).concat(k))]; remember(); setTimeout(() => toast(to + " a reçu un message privé."), 1200); } catch(e){}
+  const me = S.me || "Gabriel", dest = quiT(b).filter(to => to !== me && (S.team || []).some(x => x.name === to && x.role));
+  if (!id || !dest.length) { toast(quiT(b).includes(me) && quiT(b).length === 1 ? "Tâche pour toi : pas de message envoyé." : "Personne à prévenir introuvable : pas de message envoyé."); return; }
+  const txt = (isNew ? "Nouvelle tâche pour toi : " : "Tâche mise à jour : ") + b.title + (b.client ? " (" + b.client + ")" : "") + (isISO(b.date) ? ", à rendre le " + fmtDL(b.date) : "") + (quiT(b).length > 1 ? "\nAvec " + quiT(b).join(", ") : "") + (b.note ? "\n" + b.note : "");
+  const recus = [];
+  for (const to of dest){ const k = dmKey(me, to); try { await save("messages", null, { ch: k, who: me, text: txt, task: id, at: new Date().toISOString() }); S.ui.dmOpen = [...new Set((S.ui.dmOpen || []).concat(k))]; recus.push(to); } catch(e){} }
+  remember(); if (recus.length) setTimeout(() => toast(recus.join(", ") + (recus.length > 1 ? " ont reçu" : " a reçu") + " un message privé."), 1200);
 }
 function goTask(id){
   go("taches"); let n = 0;
@@ -489,17 +494,18 @@ function goTask(id){
   setTimeout(tryOpen, 60);
 }
 function editTask(t){
-  openForm({ key:"ta", title: t.id ? "Modifier la tâche" : "Nouvelle tâche", intro: t.id ? "" : "Intitulé « Verbe + livrable », une seule personne par tâche.",
-    values: Object.assign({who: S.ui.tWho && S.ui.tWho !== "Tous" ? S.ui.tWho : (S.me || "À attribuer")}, t, {pole: poleOf(t)}),
+  openForm({ key:"ta", title: t.id ? "Modifier la tâche" : "Nouvelle tâche", intro: t.id ? "" : "Intitulé « Verbe + livrable ». Plusieurs personnes possibles.",
+    values: Object.assign({}, t, {pole: poleOf(t), whos: quiT(t).length ? quiT(t).filter(n => PEOPLE.includes(n)) : [S.ui.tWho && S.ui.tWho !== "Tous" && S.ui.tWho !== "Terminées" ? S.ui.tWho : S.me].filter(Boolean)}),
     /* « À faire » en premier : on écrit la tâche tout de suite, le reste est déjà rempli (01/12/2026) */
     fields: [{k:"title",label:"À faire",req:"Écris ce qu’il faut faire.",ph:"Ex. Monter les 3 réels KR"},
-      {k:"who",label:"Qui",type:"select",options:OWNERS,half:true},{k:"client",label:"Client",list:clientNames(),half:true},
+      {k:"whos",label:"Qui",type:"who",options:PEOPLE},{k:"client",label:"Client",list:clientNames(),half:true},
       {k:"pole",label:"Catégorie",type:"select",options:POLES,half:true,more:true},
       {k:"date",label:"À rendre le",type:"date",half:true},{k:"postDate",label:"À poster le (date de la fiche du contenu)",type:"date",half:true,more:true},
-      {k:"note",label:"Note",type:"textarea"},{k:"done",label:"Fait",type:"check"}].concat(OWNERS.length > 1 ? [{k:"notify",label:"Prévenir la personne par message privé",type:"check"}] : []),
+      {k:"note",label:"Note",type:"textarea"},{k:"done",label:"Fait",type:"check"}].concat(OWNERS.length > 1 ? [{k:"notify",label:"Prévenir par message privé",type:"check"}] : []),
     onCancel: () => t.id ? openTask(t) : closeModal(),
     onDelete: t.id ? () => remove("tasks", t.id) : null,
     onSave: out => { const notify = out.notify; delete out.notify; const b = Object.assign(t.id ? strip(t) : {}, out); delete b.notify; b.doneAt = out.done ? (t.doneAt || today()) : "";
+      b.whos = out.whos || []; b.who = b.whos[0] || "À attribuer";
       if (isISO(b.postDate) && !String(b.client || "").trim()) { toast("Indique le client : la date de publication va sur la fiche du contenu, dans son calendrier."); throw new Error("client"); }
       if (isISO(b.postDate) && isISO(b.date) && b.postDate < b.date) toast("Attention : la publication tombe avant la date de rendu.");
       return save("tasks", t.id || null, b).then(id => { if (notify) taskNotify(id || t.id, b, !t.id); if (isISO(b.postDate)) setTimeout(() => toast("Fiche du contenu datée du " + fmtD(b.postDate) + " (calendrier de publication de " + b.client + ")."), 60); }); } });
@@ -956,7 +962,7 @@ function vAccueil(root){ if (ACCUEIL_V1) return vAccueilV1(root);
   const mine = e => !(e.who || []).length || (e.who || []).includes(me);
   const evs = S.d.events.filter(e => e.date === t0 && e.status !== "Annulé" && e.type !== "Éditorial" && mine(e)).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
   const endOf = e => { const a = tmin(e.time); return a == null ? 24 * 60 : a + evDur(e); };
-  const tasks = openTasks().filter(x => x.who === me && isISO(x.date) && x.date <= t0).sort((a, b) => a.date.localeCompare(b.date));
+  const tasks = openTasks().filter(x => quiT(x).includes(me) && isISO(x.date) && x.date <= t0).sort((a, b) => a.date.localeCompare(b.date));
   const evTitle = e => (e.type === "Tournage" ? "Tournage " : e.type === "Rendez-vous" ? "Rendez-vous " : "") + (e.client || "") + (e.title && e.type !== "Tournage" ? (e.client ? " · " : "") + e.title : "") || e.title || e.type || "Événement";
   const W = el("section","ac2");
   const top = el("div","ac2-top"); const brand = el("div","ac2-brand"); const mk = document.createElement("img"); mk.className = "ac2-mark"; mk.src = "/icon-v4-512.png"; mk.alt = ""; brand.append(mk, el("span",null,"Agence Gacolet")); top.appendChild(brand);
@@ -1027,7 +1033,7 @@ function vAccueilV1(root){
   const h1 = el("h1","w2-h"); h1.append(document.createTextNode(hello + " "), el("span", null, me)); W.appendChild(h1);
   W.appendChild(el("p","w2-say", say));
   const t14 = addDays(t0, 14), t7 = addDays(t0, 7);
-  const myTasks = openTasks().filter(t => t.who === me && (!isISO(t.date) || t.date <= t7)).length;
+  const myTasks = openTasks().filter(t => quiT(t).includes(me) && (!isISO(t.date) || t.date <= t7)).length;
   const tiles = [];
   if (S.role && S.role !== "owner"){ if (canSee("commercial")) tiles.push([S.d.commercial.filter(c => coMine(c) && isISO(c.nextDate) && c.nextDate <= t0).length, "relances", () => go("commercial")]); }
   else if (me === "Matis"){
@@ -1246,9 +1252,9 @@ function rushBlock(root, who){
 }
 function vTaches(root){
   const who = S.ui.tWho || S.me || "Gabriel";
-  const list = who === "Terminées" ? null : S.d.tasks.filter(t => (who === "Tous" || t.who === who) && !t.done);
-  const counts = Object.fromEntries(OWNERS.map(p => [p, openTasks().filter(t => t.who === p).length])); counts["Tous"] = openTasks().length; counts["Terminées"] = S.d.tasks.filter(t => t.done).length;
-  root.appendChild(head("Tâches", "Une tâche, une seule personne. Une tâche cochée part dans les archives.", [addBtn("Ajouter une tâche", () => editTask({}))]));
+  const list = who === "Terminées" ? null : S.d.tasks.filter(t => (who === "Tous" || quiT(t).includes(who)) && !t.done);
+  const counts = Object.fromEntries(OWNERS.map(p => [p, openTasks().filter(t => quiT(t).includes(p)).length])); counts["Tous"] = openTasks().length; counts["Terminées"] = S.d.tasks.filter(t => t.done).length;
+  root.appendChild(head("Tâches", "Une tâche peut avoir plusieurs personnes. Une tâche cochée part dans les archives.", [addBtn("Ajouter une tâche", () => editTask({}))]));
   const f = el("div","filters"); f.appendChild(chipBar(OWNERS.concat(["Tous","Terminées"]).map(p => [p, p === "Terminées" ? "Archives" : p]), who, v => { S.ui.tWho = v; remember(); render(); }, counts));
   const tri = ["date","client"].includes(S.ui.tSort) ? S.ui.tSort : "pole";
   if (who !== "Terminées") f.appendChild(segm([["pole","Par catégorie"],["client","Par client"],["date","Par date"]], tri, v => { S.ui.tSort = v; remember(); render(); }));
@@ -1257,7 +1263,7 @@ function vTaches(root){
     const done = S.d.tasks.filter(t => t.done).sort((a,b) => (b.doneAt||"").localeCompare(a.doneAt||""));
     const {w, tb} = table(["Terminée le","Personne","Client","Tâche","Note",""]);
     if (!done.length) root.appendChild(el("p","empty","Aucune tâche archivée."));
-    done.forEach(t => { const tr = el("tr","row done"); tr.onclick = () => openTask(t); td(tr, fmtFR(t.doneAt),"nw"); td(tr, t.who); td(tr, clientTag(t.client),"nw"); td(tr, t.title,"ttl w"); td(tr, el("div","note",t.note)); const b = btn("Rouvrir","sm", e => { e.stopPropagation(); patch("tasks", t.id, {done:false, doneAt:""}); }); b.disabled = !writable(); td(tr, b); tb.appendChild(tr); });
+    done.forEach(t => { const tr = el("tr","row done"); tr.onclick = () => openTask(t); td(tr, fmtFR(t.doneAt),"nw"); td(tr, quiTxt(t)); td(tr, clientTag(t.client),"nw"); td(tr, t.title,"ttl w"); td(tr, el("div","note",t.note)); const b = btn("Rouvrir","sm", e => { e.stopPropagation(); patch("tasks", t.id, {done:false, doneAt:""}); }); b.disabled = !writable(); td(tr, b); tb.appendChild(tr); });
     root.appendChild(w); return;
   }
   const {w, tb} = table(["Fait","~Client","À faire","Date","~Retard","~Note"].concat(who === "Tous" ? ["Qui"] : []));
@@ -1276,7 +1282,7 @@ function vTaches(root){
       const tr = el("tr","row"+(t.done ? " done" : "")+(lateClass(n) ? " r"+lateClass(n) : "")); tr.onclick = () => openTask(t);
       td(tr, checkbox(t.done, v => patch("tasks", t.id, {done:v, doneAt: v ? today() : ""}).then(() => v && toast("Tâche faite, rangée dans les archives."))));
       td(tr, clientTag(t.client),"nw hm"); mo(td(tr, t.title,"ttl w"), [t.client, n ? n+" j de retard" : ""].filter(Boolean).join(", ")); { const c = td(tr, t.date ? fmtD(t.date) : "—","nw"); if (isISO(t.postDate)) c.appendChild(el("div","note","posté le " + fmtD(t.postDate))); } td(tr, n ? n+" j" : "","nw hm"); td(tr, el("div","note",t.note),"hm");
-      if (who === "Tous") td(tr, t.who,"nw");
+      if (who === "Tous") td(tr, quiTxt(t),"nw");
       tb.appendChild(tr);
     });
   });
@@ -1677,7 +1683,7 @@ function vMontage(root){
     rows.forEach(r => { const tr = el("tr","row"); tr.onclick = () => editRush(r); const t = rushTask(r);
       const cc = el("div"); cc.appendChild(clientTag(r.client)); if (r.shotAt) cc.appendChild(el("div","note","tourné le " + fmtD(r.shotAt))); td(tr, cc,"nw");
       const c = el("div"); c.appendChild(el("div","ttl", r.content || "")); if (r.shoot) c.appendChild(el("div","note", "tournage : " + r.shoot.replace(/\s+[-–]\s+(Matis|Clara)\s*$/i, ""))); if (r.note) c.appendChild(el("div","ru-note", r.note)); const l = linkNode(r.link, "Rushs"); if (l instanceof Node){ l.onclick = e => e.stopPropagation(); c.appendChild(l); } td(tr, c,"w");
-      if (t) td(tr, el("span","pill l1", (t.who || "Tâche") + (t.date ? ", " + fmtD(t.date) : "")),"nw");
+      if (t) td(tr, el("span","pill l1", (quiT(t).length ? quiTxt(t) : "Tâche") + (t.date ? ", " + fmtD(t.date) : "")),"nw");
       else { const b = btn("+ Tâche","sm", e => { e.stopPropagation(); rushToTask(r); }); b.title = "Créer la tâche de montage"; b.disabled = !writable(); td(tr, b,"nw"); }
       tb.appendChild(tr); });
     colA.appendChild(rows.length ? w : el("p","empty", C ? "Aucun rush en stock pour ce client." : "Aucun rush en stock. Au retour d'un tournage, clique sur Rushs disponibles.")); }
@@ -4641,7 +4647,7 @@ function srchItems(){
   const me = S.me || "Gabriel", out = [], add = (kind, label, sub, words, act) => out.push({ kind, label: label || "", sub: sub || "", key: norm([label, sub, words].join(" ")), act });
   Object.keys(RENDER).filter(canSee).forEach(v => add("Onglet", SHORT[v] || v, "Aller à l’onglet", "", () => go(v)));
   (S.d.clients || []).filter(c => c.name !== AGENCE).forEach(c => add("Client", c.name, [c.formula, c.contact].filter(Boolean).join(" · "), [c.remember, c.ask].join(" "), () => { if (canSee("espaces")) return openEspace(c.name); go("fiches"); if (S.role === "owner") setTimeout(() => editClient(c), 60); }));
-  (S.d.tasks || []).forEach(t => add("Tâche", t.title, [t.who, t.client, t.done ? "terminée" : t.date ? fmtD(t.date) : ""].filter(Boolean).join(" · "), t.note, () => { go("taches"); setTimeout(() => openTask(t), 60); }));
+  (S.d.tasks || []).forEach(t => add("Tâche", t.title, [quiTxt(t), t.client, t.done ? "terminée" : t.date ? fmtD(t.date) : ""].filter(Boolean).join(" · "), t.note, () => { go("taches"); setTimeout(() => openTask(t), 60); }));
   (S.d.commercial || []).forEach(c => add("Commercial", c.company, [c.kind, c.stage, coOwner(c)].filter(Boolean).join(" · "), [c.notes, c.contact, c.nextAction].join(" "), () => { go("commercial"); setTimeout(() => openCommercial(c), 60); }));
   (S.d.idees || []).forEach(i => add("Idée", (i.text || i.kind || "Idée").slice(0, 90), [i.client, ideaFrom(i)].join(" · "), "", () => { S.ui.idClient = i.client || ""; remember(); go("idees"); }));
   (S.d.shoots || []).forEach(s => add("Tournage", "Tournage " + (s.client || ""), [s.date ? fmtD(s.date) : "date à fixer", s.place].filter(Boolean).join(" · "), tgItems(s).map(v => v.title).join(" "), () => { go("tournage"); setTimeout(() => tgEdit(s), 60); }));
@@ -4708,7 +4714,7 @@ const MOBILE_MAIN = ["accueil","agenda","taches","messagerie"];
 const ico = k => { const s = document.createElementNS("http://www.w3.org/2000/svg","svg"); s.setAttribute("viewBox","0 0 24 24"); s.setAttribute("aria-hidden","true"); s.classList.add("ico"); s.innerHTML = ICONS[k] || ""; return s; };
 function renderTabs(){
   const me = S.me || "Gabriel";
-  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => t.who === me).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !ideaVue(i, me)).length, retours: retoursATraiter().length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
+  const badge = { messagerie: unreadRole(), taches: openTasks().filter(t => quiT(t).includes(me)).length, commercial: SALES.includes(me) ? S.d.commercial.filter(c => coOwner(c) === me && isISO(c.nextDate) && c.nextDate <= today()).length : 0, idees: (S.d.idees || []).filter(i => !ideaVue(i, me)).length, retours: retoursATraiter().length, focus: FOCUS.people.filter(p => p.name !== me && !p.pause).length, vocal: S.ready ? new Set(VOICE.flatMap(([k]) => voiceHere(k)).filter(n => n !== me)).size : 0 };
   try { const n = badge.messagerie || 0; if (navigator.setAppBadge) { n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } } catch(e){}
   const link = k => { const a = el("a"); a.href = "#"+k; a.appendChild(ico(k)); a.appendChild(el("span","lb", SHORT[k])); if (k === S.view) a.setAttribute("aria-current","page"); if (badge[k]) a.appendChild(el("span","n",String(badge[k]))); return a; };
   const n = $("#tabs"); n.textContent = "";
@@ -4742,7 +4748,7 @@ function openMore(){
   const pb = el("button","dr-prof"); pb.type = "button"; pb.setAttribute("aria-label","Mon compte"); pb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.6 7.6 0 0 0-2.6-1.5L14 2.4h-4l-.4 2.5A7.6 7.6 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.6 7.6 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 2.6-1.5l2.4.9 2-3.4z"/></svg>';
   pb.onclick = () => { close(); go("parametres"); }; top.appendChild(pb); pan.appendChild(top);
   pan.appendChild(el("b","dr-name", me)); pan.appendChild(el("span","dr-sub", t.poste || (S.role === "owner" ? "Accès complet" : "Équipe")));
-  const mine = openTasks().filter(x => x.who === me).length, unread = unreadRole() || 0;
+  const mine = openTasks().filter(x => quiT(x).includes(me)).length, unread = unreadRole() || 0;
   const st = el("div","dr-stats"); st.innerHTML = ""; [[mine, mine > 1 ? "tâches" : "tâche"], [unread, unread > 1 ? "messages non lus" : "message non lu"]].forEach(([n, l]) => { const x = el("span"); x.append(el("b", null, String(n)), document.createTextNode(" " + l)); st.appendChild(x); }); pan.appendChild(st);
   const main = S.role && S.role !== "owner" ? ["accueil","agenda","taches","messagerie"] : MOBILE_MAIN;
   const nav = el("nav","dr-list"); NAV_GROUPS.forEach(([lab, ks]) => { ks = ks.filter(k => canSee(k) && !main.includes(k) && k !== "parametres"); if (!ks.length) return; if (lab) nav.appendChild(el("span","dr-lab",lab));

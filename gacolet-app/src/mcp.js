@@ -113,7 +113,7 @@ button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;backg
         let out = (r.docs || []).filter(d => d.col === col && !d.deleted).map(d => Object.assign({ id: d.id }, d.data));
         if (!a.avec_terminees && col === "tasks") out = out.filter(d => !d.done);
         if (!a.avec_terminees && col === "events") out = out.filter(d => (d.date || "") >= t);
-        if (a.qui) out = out.filter(d => col === "events" ? (d.who || []).includes(a.qui) : d.who === a.qui || d.owner === a.qui);
+        if (a.qui) out = out.filter(d => col === "events" ? (d.who || []).includes(a.qui) : d.who === a.qui || (Array.isArray(d.whos) && d.whos.includes(a.qui)) || d.owner === a.qui);
         if (q) out = out.filter(d => norm(JSON.stringify(d)).includes(q));
         out.sort((x, y) => String(x.date || x.updatedAt || "").localeCompare(String(y.date || y.updatedAt || "")));
         return { total: out.length, elements: out.slice(0, n) };

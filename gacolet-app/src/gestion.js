@@ -152,6 +152,8 @@ module.exports = function (app, { db, wrap, root }) {
   const viewColls = u => (u.views || []).flatMap(v => VIEW_COLLS[v] || []);
   const canRead = (u, col) => DUO_COLS.includes(col) ? DUO.includes(u.name) : u.role === "owner" || (ACCESS[u.role] && ACCESS[u.role].read.includes(col)) || viewColls(u).includes(col);
   const canWriteCol = (u, col) => DUO_COLS.includes(col) ? DUO.includes(u.name) : u.role === "owner" || (ACCESS[u.role] && ACCESS[u.role].write.includes(col)) || viewColls(u).includes(col);
+  // Personnes d'une tâche : « who » (la première, lue par les anciennes versions) et « whos » (toutes), Matis 07/12/2026
+  const quiTache = d => [...new Set([d && d.who, ...((d && Array.isArray(d.whos)) ? d.whos : [])].map(x => String(x || "").trim()).filter(Boolean))];
   function visible(u, col, d) {
     if (!canRead(u, col)) return false;
     if (col === "messages" && String(d.ch || "").startsWith("dm:")) return String(d.ch).slice(3).split("|").includes(u.name);
@@ -159,7 +161,7 @@ module.exports = function (app, { db, wrap, root }) {
     if (col === "vrooms") return (d.members || []).includes(u.name); // salon vocal privé : seulement ses participants, accès complet compris
     if (col === "messages" && /^(tg:)?cg:\d+$/.test(String(d.ch || ""))) return cgInSync(u.name, d.ch); // groupe client : seulement les membres cochés, accès complet compris
     if (u.role === "owner") return true;
-    if (col === "tasks") return d.who === u.name || d.createdBy === u.name; // ses tâches et celles qu’on a données
+    if (col === "tasks") return quiTache(d).includes(u.name) || d.createdBy === u.name; // ses tâches et celles qu’on a données
     if (col === "commercial") return (d.owner || "Gabriel") === u.name; // chaque commercial ne voit que ses lignes
     return true;
   }
@@ -185,8 +187,8 @@ module.exports = function (app, { db, wrap, root }) {
     if (!canWriteCol(u, col)) return "Tes accès ne permettent pas de modifier cette partie.";
     if (col === "tasks") {
       // Tout le monde peut donner une tâche à n’importe qui (Matis, 15/11/2026) ; on modifie celles qu’on a reçues ou données.
-      if (before && before.who !== u.name && before.createdBy !== u.name) return "Tu ne peux modifier que tes tâches et celles que tu as données.";
-      if (after && after.createdBy !== (before ? before.createdBy : u.name) && !(before && before.who === u.name)) return "Tâche refusée.";
+      if (before && !quiTache(before).includes(u.name) && before.createdBy !== u.name) return "Tu ne peux modifier que tes tâches et celles que tu as données.";
+      if (after && after.createdBy !== (before ? before.createdBy : u.name) && !(before && quiTache(before).includes(u.name))) return "Tâche refusée.";
     }
     if (col === "commercial") {
       if ((before && (before.owner || "Gabriel") !== u.name) || (after && (after.owner || "Gabriel") !== u.name)) return "Tu ne peux gérer que tes propres prospects.";
@@ -1046,10 +1048,11 @@ module.exports = function (app, { db, wrap, root }) {
   const FICHES = require("./fiches")({ app, auth, wrap, db, current, put, stamp, bump: () => bump() });
   // Tâche donnée à quelqu'un d'autre (nouvelle, ou changement de « Pour ») : notification à cette personne (Matis, 04/12/2026)
   const pushTache = (id, d, u, before) => {
-    const who = String((d && d.who) || ""), by = (u && u.name) || "";
-    if (!who || d.done || who === by || (before && before.who === who)) return;
+    const by = (u && u.name) || "", deja = before ? quiTache(before) : [];
+    const pour = quiTache(d).filter(n => n !== by && !deja.includes(n)); // chaque personne ajoutée est prévenue une fois
+    if (!pour.length || d.done) return;
     const quand = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? ", pour le " + new Date(d.date + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }) : "";
-    PUSH.send("g", [who], { title: "Tâche" + (by ? " de " + by : ""), body: (d.client ? d.client + " : " : "") + String(d.title || "Nouvelle tâche").slice(0, 200) + quand, url: "/gestion#taches", tag: "t-" + id, type: "tache" }).catch(() => {});
+    PUSH.send("g", pour, { title: "Tâche" + (by ? " de " + by : ""), body: (d.client ? d.client + " : " : "") + String(d.title || "Nouvelle tâche").slice(0, 200) + quand, url: "/gestion#taches", tag: "t-" + id, type: "tache" }).catch(() => {});
   };
   // Feuille de tournage envoyée (ou renvoyée) au client : notification à ses comptes (Matis, 04/12/2026)
   const nomSimple = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -1990,17 +1993,17 @@ module.exports = function (app, { db, wrap, root }) {
   app.get("/api/g-game", auth, wrap(async (req, res) => {
     const u = req.user, me = await gProfile(u);
     const allT = (await db.all("SELECT id, data FROM docs WHERE col = 'tasks' AND deleted = 0")).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return { id: r.id }; } });
-    const tasks = allT.filter(d => d.who === u.name && !d.done).map(d => ({ id: d.id, title: d.title || "Tâche", client: d.client || "", date: d.date || "", note: String(d.note || d.notes || "").slice(0, 400), prio: d.prio || "" }));
+    const tasks = allT.filter(d => quiTache(d).includes(u.name) && !d.done).map(d => ({ id: d.id, title: d.title || "Tâche", client: d.client || "", date: d.date || "", note: String(d.note || d.notes || "").slice(0, 400), prio: d.prio || "" }));
     const mail = (await db.all("SELECT id, data FROM docs WHERE col = 'gmail' AND deleted = 0")).map(r => Object.assign({ id: r.id }, JSON.parse(r.data || "{}")))
       .filter(m => m.to === u.name).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
     const team = (await db.all("SELECT name FROM gusers WHERE disabled = 0")).map(x => x.name);
     // État réel de chaque client, affiché au-dessus de son étal dans le jeu (sans aucun chiffre d'affaires)
     const nk = v => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(), clients = {}, C = n => clients[nk(n)] = clients[nk(n)] || { tasks: 0, who: [], rush: 0, next: "", planned: 0, published: 0, waiting: 0 };
     const rows = async col => (await db.all("SELECT data FROM docs WHERE col = ? AND deleted = 0", [col])).map(r => { try { return JSON.parse(r.data || "{}"); } catch (e) { return {}; } });
-    allT.filter(d => !d.done && d.client).forEach(d => { const c = C(d.client); c.tasks++; if (d.who && !c.who.includes(d.who)) c.who.push(d.who); });
+    allT.filter(d => !d.done && d.client).forEach(d => { const c = C(d.client); c.tasks++; quiTache(d).forEach(n => { if (!c.who.includes(n)) c.who.push(n); }); });
     (await rows("rushes")).forEach(d => { if (d.client && d.kind !== "reel" && d.status !== "Monté" && d.status !== "Posté") C(d.client).rush++; });
     (await rows("publications")).forEach(d => { if (!d.client) return; const c = C(d.client); c.next = String(d.next || "").slice(0, 40); c.planned = Number(d.planned) || 0; c.published = Number(d.published) || 0; c.waiting = Number(d.waiting) || 0; });
-    const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10), recent = allT.filter(d => d.who === u.name && d.done && String(d.doneAt || "") >= since).map(d => ({ id: d.id, title: d.title || "Tâche" }));
+    const since = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10), recent = allT.filter(d => quiTache(d).includes(u.name) && d.done && String(d.doneAt || "") >= since).map(d => ({ id: d.id, title: d.title || "Tâche" }));
     res.json({ me, quests: tasks, mail, team, clients, recent });
   }));
   // Positions et paroles rangées en base : tous les processus du serveur voient la même chose (sinon les joueurs clignotent)
