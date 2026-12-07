@@ -152,7 +152,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     for (const d of docs) {
       const c = apercuCache.get(d.id); if (c && c.t > frais) { if (c.v) out[d.id] = c.v; continue; }
       let v = null;
-      try { const blog = await blogDe(d.clientId); if (blog) { const { post: p } = await postBrut(blog, d.postId, d.date);
+      try { const blog = await blogDe(d.clientId); if (blog) { const { post: p } = await postBrut(blog, (d.auto && d.auto.nouveauPost) || d.postId, d.date);   // après correction, Metricool a donné un nouveau numéro au post
         if (p) v = { media: (p.media || []).map(u => /^\/f\//.test(u) ? base(req) + u : u)[0] || "", texte: String(p.text || "").slice(0, 600), type: typeDe(p), reseaux: (p.providers || []).map(x => x.network) }; } } catch (e) { v = null; }
       apercuCache.set(d.id, { t: Date.now(), v }); if (v) out[d.id] = v;
     }
