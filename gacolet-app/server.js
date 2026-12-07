@@ -95,7 +95,7 @@ app.get("/api/me", mw(auth), wrap(async (req, res) => {
   const last = {}; decs.forEach(d => { last[d.post_id] = d; });
   // Décision prise dans l'appli mais publication encore « en vérification » dans Metricool : on la renvoie (une fois par démarrage)
   for (const p of posts) { const d = last[p.id]; if (p.review && d && !syncedReview.has(p.id + d.status)) { syncedReview.add(p.id + d.status);
-    reviewDecision(c.metricool_blog_id, p.id, p.review, d.status, d.note).catch(e => console.error("reviewDecision", e.message)); } }
+    reviewDecision(c.metricool_blog_id, p.id, p.review, d.status, d.note, p.date).then(ok => { if (ok && app.locals.retourMetricool) return app.locals.retourMetricool("d" + d.id, "reporté"); }).catch(e => console.error("reviewDecision", e.message)); } }
   posts = posts.map(({ review, ...p }) => {
     const d = last[p.id];
     return { ...p, status: d ? d.status : p.published ? "ok" : "wait", note: d ? d.note || "" : "", decidedBy: d ? d.prenom + " " + d.nom : "", decidedAt: d ? d.created_at : "" };
@@ -130,7 +130,7 @@ app.post("/api/decision", mw(auth), wrap(async (req, res) => {
   // Publication déposée « en validation client » : validée ici, elle passe de brouillon à programmée dans Metricool
   // Publication « en vérification » dans Metricool : la décision y est reportée (approuvée, ou refusée avec la note)
   if (req.client.metricool_blog_id) { try { const p = (await fetchScheduled(req.client.metricool_blog_id)).find(x => x.id === postId);
-    if (p && p.review) { syncedReview.add(postId + status); mcEtat = (await reviewDecision(req.client.metricool_blog_id, postId, p.review, status, clean(note, 2000))) ? "reporté" : "à reporter : " + (reviewDecision.erreur || "refusé par Metricool"); } } catch (e) { mcEtat = "à reporter : " + e.message; console.error("reviewDecision", e.message); } }
+    if (p && p.review) { syncedReview.add(postId + status); mcEtat = (await reviewDecision(req.client.metricool_blog_id, postId, p.review, status, clean(note, 2000), p.date)) ? "reporté" : "à reporter : " + (reviewDecision.erreur || "refusé par Metricool"); } } catch (e) { mcEtat = "à reporter : " + e.message; console.error("reviewDecision", e.message); } }
   if (status === "ok") { try { const rv = await db.one("SELECT data FROM docs WHERE col = '_prodrev' AND id = ? AND deleted = 0", [postId]);
     if (rv) { const ok = await publishDraft(req.client.metricool_blog_id, postId, String(date || "").slice(0, 10)); if (ok) { mcEtat = "programmée"; await db.run("UPDATE docs SET deleted = 1 WHERE col = '_prodrev' AND id = ?", [postId]); } else mcEtat = "à programmer dans Metricool"; } } catch (e) { mcEtat = "à programmer : " + e.message; console.error("publishDraft", e.message); } }
   if (app.locals.retourClient) app.locals.retourClient({ decisionId: ins.id, client: req.client.name, clientId: req.client.id, postId, titre: clean(title, 200), date: clean(date, 30), statut: status, note: clean(note, 2000),

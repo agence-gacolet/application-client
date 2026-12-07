@@ -54,7 +54,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
       out.push({ id: d.id, etape: d.etape, client: d.client, titre: d.titre || "", date: d.date || "", note: d.note || "", qui: d.qui || "", plan: (d.auto && d.auto.plan) || [], type: (d.auto && d.auto.type) || "",
         consigne: (d.auto && d.auto.consigne) || "",
         post: post ? { texte: String(post.text || ""), medias: (post.media || []).map(u => /^\/f\//.test(u) ? base(req) + u : u), type: typeDe(post), reseaux: (post.providers || []).map(x => x.network) } : null,
-        fiche: { formula: fiche.formula || "", networks: fiche.networks || "", remember: fiche.remember || "", tel: fiche.tel || "", address: fiche.address || "", email: fiche.email || "" },
+        fiche: { formula: fiche.formula || "", networks: fiche.networks || "", remember: fiche.remember || "", tel: fiche.tel || "", address: fiche.address || "", email: fiche.email || "", site: fiche.site || "" },
         strategie: strat || "" });
     }
     res.json({ rules: ctx().RULES || "", items: out });
@@ -140,6 +140,26 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
     res.json({ ok: true, post: "mc" + nouvel, verification: enVerif });
   });
   app.post("/api/g-retours/:id/approuver", auth, approuverRoute);
+
+  // Validations du client restées « à reporter » (relecteur par courriel, refusé par l'API Metricool) : reprise par l'équipe.
+  // { essai: true } liste seulement ce qui serait fait. Sinon la publication est programmée telle que validée (Matis, 07/12/2026).
+  app.post("/api/g-retours-reporter", auth, wrap(async (req, res) => {
+    if (!(await peut(req.user))) return res.status(403).json({ error: "Accès refusé" });
+    const M = require("./metricool"), essai = !!(req.body || {}).essai, out = [];
+    const rows = await db.all("SELECT id, data FROM docs WHERE col = 'retours' AND deleted = 0");
+    for (const r of rows) { let d; try { d = JSON.parse(r.data || "{}"); } catch (e) { continue; }
+      if (d.statut !== "ok" || !/^à /.test(String(d.metricool || "")) || d.traite) continue;
+      const blog = await blogDe(d.clientId), l = { id: r.id, client: d.client, titre: d.titre || "", date: d.date || "" };
+      if (!blog) { l.etat = "client sans marque Metricool"; out.push(l); continue; }
+      let p = null; try { p = (await postBrut(blog, d.postId, d.date)).post; } catch (e) { l.etat = "Metricool injoignable"; out.push(l); continue; }
+      if (!p) { l.etat = "introuvable (déjà publiée ou modifiée)"; out.push(l); continue; }
+      const enAttente = p.postApprovalData && p.postApprovalData.approvalStatus === "pending";
+      l.metricool = enAttente ? "en attente d'approbation" : p.draft ? "brouillon" : "programmée";
+      if (essai) { out.push(l); continue; }
+      const ok = enAttente || p.draft ? await M.approveDirect(blog, d.postId, d.date) : true;
+      l.etat = ok ? "programmée" : "échec"; if (ok) await maj(r.id, { metricool: "reporté" }); out.push(l); }
+    res.json({ ok: true, essai, liste: out });
+  }));
 
   // Aperçu du post de chaque retour (image ou vidéo, texte), comme dans Metricool (Matis, 07/12/2026). Gardé 10 min.
   const apercuCache = new Map();

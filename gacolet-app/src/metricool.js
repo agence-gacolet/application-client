@@ -124,7 +124,7 @@ async function fetchBrands() {
   } catch (e) {}
   return brandsCache.list;
 }
-module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision, fetchBrands, appel };
+module.exports = { publishDraft, fetchScheduled, fetchMonth, forget, reviewDecision, approveDirect, fetchBrands, appel };
 
 // Publication envoyée « en vérification » dans Metricool : identifiants nécessaires pour l'approuver ou la refuser
 function reviewOf(p) {
@@ -134,18 +134,37 @@ function reviewOf(p) {
 }
 
 // Décision du client dans son espace, reportée dans Metricool : « ok » approuve, « mod » refuse avec la note
-async function reviewDecision(blogId, mcId, review, status, note) {
+async function reviewDecision(blogId, mcId, review, status, note, day) {
   const tok = process.env.METRICOOL_USER_TOKEN; if (!tok || !blogId || !review || !review.uuid) return false;
   const id = String(mcId).replace(/^mc/, ""), q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" });
   let ok = true; reviewDecision.erreur = "";
-  if (!(review.reviewers || []).length) { reviewDecision.erreur = "aucun relecteur dans Metricool"; return false; }
+  if (!(review.reviewers || []).length) { if (status === "ok" && await approveDirect(blogId, mcId, day)) return true; reviewDecision.erreur = "aucun relecteur dans Metricool"; return false; }
   for (const reviewerId of review.reviewers) {
     const body = { postUuid: review.uuid, reviewerId, status: status === "ok" ? "approved" : "rejected" };
     if (status !== "ok" && note) body.noteContent = String(note).slice(0, 2000);
     const r = await appel(BASE + "/v2/scheduler/posts/" + id + "/approvals?" + q, { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) { ok = false; const t = (await r.text()).slice(0, 300); reviewDecision.erreur = r.status + " " + t; console.error("Metricool approbation", id, r.status, t); }
   }
+  // Relecteur par courriel (portail de relecture) : Metricool refuse l'approbation par l'API (NotAllowedOperationException).
+  // Validation du client : la publication est réenregistrée sans vérification, elle redevient programmée (essai du 07/12/2026).
+  if (!ok && status === "ok" && await approveDirect(blogId, mcId, day)) { ok = true; reviewDecision.erreur = ""; }
   forget(blogId); return ok;
+}
+
+// Publication « en attente d'approbation » validée par le client : même contenu, sans vérification ni brouillon → programmée
+async function approveDirect(blogId, mcId, day) {
+  const tok = process.env.METRICOOL_USER_TOKEN; if (!tok || !blogId) return false;
+  const id = String(mcId).replace(/^mc/, ""), d0 = new Date((/^\d{4}-\d{2}-\d{2}/.test(day || "") ? day.slice(0, 10) : new Date().toISOString().slice(0, 10)) + "T12:00:00"), d1 = new Date(d0);
+  d0.setDate(d0.getDate() - 3); d1.setDate(d1.getDate() + 3);
+  const q = new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "", start: isoDay(d0), end: isoDay(d1, true), timezone: "Europe/Paris" });
+  const r = await appel(BASE + PATH_SCHEDULED + "?" + q, { headers: { "X-Mc-Auth": tok, Accept: "application/json" } }); if (!r.ok) return false;
+  const j = await r.json(), arr = Array.isArray(j) ? j : Array.isArray(j.data) ? j.data : [], p = arr.find(x => String(x.id) === id);
+  if (!p) return false;
+  if (!p.postApprovalData && !p.draft) return true;
+  const body = Object.assign({}, p, { draft: false }); delete body.postApprovalData;
+  const u = await appel(BASE + PATH_SCHEDULED + "/" + id + "?" + new URLSearchParams({ blogId, userId: process.env.METRICOOL_USER_ID || "" }), { method: "PUT", headers: { "X-Mc-Auth": tok, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!u.ok) { console.error("Metricool programmation directe", id, u.status, (await u.text()).slice(0, 300)); return false; }
+  cache.clear(); return true;
 }
 
 // Brouillon soumis au client puis validé dans son espace : il passe en publication programmée (même contenu, draft à false)

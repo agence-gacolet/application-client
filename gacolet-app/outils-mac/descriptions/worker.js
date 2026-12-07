@@ -33,13 +33,14 @@ async function transcribe(video, dir) {
   return (await run("python3", [path.join(HERE, "transcrire.py"), wav], { timeout: 600000 })).trim();
 }
 
+const coord = f => "Coordonnées du client (Tableau clients de l'agence, seules à utiliser pour un numéro, un courriel, une adresse ou un site) : " + ([f.tel, f.email, f.address, f.site].filter(Boolean).join(" · ") || "aucune renseignée, n'en écris pas");
 function prompt(it, rules, transcript, image) {
   return [
     "Tu écris les descriptions des publications Instagram et Facebook de l'Agence Gacolet pour ses clients (entreprises locales du Gard).",
     rules,
     "",
     "Client : " + it.client,
-    "Formule : " + (it.fiche.formula || ""), "Réseaux : " + (it.fiche.networks || ""), "À retenir : " + (it.fiche.remember || ""),
+    "Formule : " + (it.fiche.formula || ""), "Réseaux : " + (it.fiche.networks || ""), "À retenir : " + (it.fiche.remember || ""), coord(it.fiche),
     "", "Stratégie (extrait) :", it.strategie || "pas de fiche stratégie", "",
     "Production à publier : " + it.kind + ".",
     it.subject ? "De quoi elle parle, d'après l'équipe : " + it.subject : "",
@@ -133,7 +134,7 @@ async function envoie(fichier) {
 }
 function contexte(it, rules) {
   const p = it.post || {};
-  return ["Client : " + it.client, "Formule : " + it.fiche.formula, "Réseaux : " + it.fiche.networks, "À retenir : " + it.fiche.remember,
+  return ["Client : " + it.client, "Formule : " + it.fiche.formula, "Réseaux : " + it.fiche.networks, "À retenir : " + it.fiche.remember, coord(it.fiche || {}),
     "", "Stratégie (extrait) :", (it.strategie || "pas de fiche stratégie").slice(0, 5000), "",
     "Publication : " + (it.titre || "") + " · prévue le " + (it.date || "?") + " · type " + (p.type || "?") + " · réseaux " + (p.reseaux || []).join(", "),
     "Légende actuelle :\n" + (p.texte || "(vide)"), "",
@@ -159,7 +160,7 @@ async function analyse(it, rules, dir) {
     fs.existsSync(path.join(dir, "transcription.txt")) ? "Transcription de la vidéo : transcription.txt" : "",
     "",
     "Classe la demande : « texte » (seule la légende change), « visuel » (image ou carrousel à reprendre dans Canva, avec ou sans légende), « video » (montage du réel à reprendre dans Premiere, avec ou sans légende), « autre » (date, réseau, demande floue, sujet à voir avec le client).",
-    "Si la légende doit changer, écris la légende complète corrigée : fais exactement ce que le client demande, y compris écrire toi-même dans la légende un numéro, une adresse, un lien ou une phrase qu'il donne (rien n'est ajouté après toi). Ne change rien d'autre : garde la disposition, les coordonnées déjà présentes et les mots-dièse.",
+    "Si la légende doit changer, écris la légende complète corrigée : fais exactement ce que le client demande, y compris écrire toi-même dans la légende un numéro, une adresse, un lien ou une phrase qu'il donne (rien n'est ajouté après toi). Ne change rien d'autre : garde la disposition, les coordonnées déjà présentes et les mots-dièse. Un numéro, un courriel ou une adresse que tu ajoutes sans que le client le donne vient uniquement des coordonnées du Tableau clients ci-dessus.",
     "Pour un visuel ou une vidéo, écris la liste des corrections (une par élément, sans numéro), précise et applicable : quel élément, quel moment de la vidéo, quoi mettre à la place. Pas de valeur de réglage (niveaux, durées de fondu) : les fiches de règles de l'agence les donnent au moment de corriger.",
     "Réponds uniquement par un objet JSON : {\"type\": \"texte|visuel|video|autre\", \"resume\": \"une phrase\", \"texte\": \"légende corrigée ou chaîne vide\", \"plan\": [\"…\"]}",
   ].filter(Boolean).join("\n");
