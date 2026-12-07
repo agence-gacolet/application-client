@@ -191,6 +191,16 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_depot' AND id = ?", [new Date().toISOString(), id]); res.json({ ok: true });
   }));
 
+  // Sonde de la messagerie Metricool (07/12/2026) : lecture seule, réponses brutes tronquées, pour construire la messagerie de l'espace client
+  app.get("/api/g-inbox-sonde", auth, wrap(async (req, res) => {
+    const blog = /^\d{4,12}$/.test(String(req.query.blog || "")) ? String(req.query.blog) : await blogFor(String(req.query.client || ""));
+    if (!blog) return res.status(400).json({ error: "Marque inconnue." });
+    const essais = [["/v2/inbox2/items", { blogId: blog }], ["/v2/inbox2/networks/capabilities", { blogId: blog }], ["/v2/inbox/conversations", { blogId: blog, provider: "instagram" }], ["/v2/inbox/post-comments", { blogId: blog, provider: "instagram" }], ["/v2/inbox/status", { blogId: blog }]];
+    const out = { blog };
+    for (const [ch, q] of essais) { try { const j = await mc("GET", ch, q); out[ch] = JSON.stringify(j).slice(0, 2500); } catch (e) { out[ch] = "ERREUR " + String(e.message || e).slice(0, 300); } }
+    res.json(out);
+  }));
+
   // Programmation dans Metricool (Instagram et Facebook) ; le média est servi par l'appli à une adresse publique impossible à deviner
   app.post("/api/g-prod/schedule", auth, wrap(async (req, res) => {
     const b = req.body || {}, name = String(b.client || ""), blog = await blogFor(name);
