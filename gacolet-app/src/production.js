@@ -191,14 +191,94 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_depot' AND id = ?", [new Date().toISOString(), id]); res.json({ ok: true });
   }));
 
-  // Sonde de la messagerie Metricool (07/12/2026) : lecture seule, réponses brutes tronquées, pour construire la messagerie de l'espace client
-  app.get("/api/g-inbox-sonde", auth, wrap(async (req, res) => {
-    const blog = /^\d{4,12}$/.test(String(req.query.blog || "")) ? String(req.query.blog) : await blogFor(String(req.query.client || ""));
-    if (!blog) return res.status(400).json({ error: "Marque inconnue." });
-    const essais = [["/v2/inbox2/items", { blogId: blog }], ["/v2/inbox2/networks/capabilities", { blogId: blog }], ["/v2/inbox/conversations", { blogId: blog, provider: "instagram" }], ["/v2/inbox/post-comments", { blogId: blog, provider: "instagram" }], ["/v2/inbox/status", { blogId: blog }]];
-    const out = { blog };
-    for (const [ch, q] of essais) { try { const j = await mc("GET", ch, q); out[ch] = JSON.stringify(j).slice(0, 2500); } catch (e) { out[ch] = "ERREUR " + String(e.message || e).slice(0, 300); } }
-    res.json(out);
+  // ---------- Messagerie Metricool dans les espaces clients (Matis, 07/12/2026) ----------
+  // Messages privés et commentaires des réseaux du client, lus et répondus depuis l'appli (mêmes appels que le site Metricool).
+  // « Nouveau » = statut PENDING de Metricool ; ouvrir une conversation la passe en READ, partout (Metricool compris).
+  const INBOX_NETS = ["instagram", "facebook", "linkedin", "tiktok", "youtube"];
+  const inboxCache = new Map();   // blog -> { at, items }
+  const dateMC = s => { const d = new Date(String(s || "").replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return isNaN(d) ? "" : d.toISOString(); };
+  function normConv(c, net, kind) {
+    const self = String(c.self || ""), parts = Array.isArray(c.participants) ? c.participants : [];
+    const autres = parts.filter(x => String(x.id) !== self), moi = parts.find(x => String(x.id) === self);
+    const base = { id: String(c.id), kind, network: net, status: String(c.status || ""), at: dateMC(c.lastUpdateTime || c.creationDate),
+      who: (autres[0] || moi || {}).name || "", avatar: (autres[0] || {}).imageProfileUrl || "", recipient: String((autres[0] || {}).id || "") };
+    if (kind === "message") base.messages = (c.messages || []).map(m => ({ id: String(m.id || ""), text: String(m.text || ""), at: dateMC(m.publicationDateTime), self: String(m.from) === self, media: (m.attachments || []).filter(x => typeof x === "string") }));
+    else { const r = c.root || {}, e = r.element || {};
+      base.post = { id: String(e.id || ""), text: String(e.text || "").slice(0, 600), link: String(e.link || ""), media: (e.mediaUrls || []).slice(0, 1) };
+      base.objectId = String(r.id || "");
+      const owner = String(e.owner && e.owner.id || self);
+      const fil = [r, ...(Array.isArray(r.comments) ? r.comments : [])].filter(x => x && x.id && x.text);
+      base.messages = fil.map(m => ({ id: String(m.id), text: String(m.text || ""), at: dateMC(m.creationDate || m.publicationDateTime), self: String(m.owner && m.owner.id || m.owner || m.from || "") === owner, who: String(m.userName || m.username || (m.from && m.from.name) || "") }));
+    }
+    base.last = (base.messages[base.messages.length - 1] || {}).text || "";
+    return base;
+  }
+  async function inboxOf(blog, frais) {
+    const hit = inboxCache.get(blog); if (!frais && hit && Date.now() - hit.at < 90000) return hit.items;
+    const nets = (await netsOf(blog)).filter(n => INBOX_NETS.includes(n)), items = [], erreurs = [];
+    for (const net of nets) for (const [ch, kind] of [["/v2/inbox/conversations", "message"], ["/v2/inbox/post-comments", "comment"]]) {
+      try { const j = await mc("GET", ch, { blogId: blog, provider: net }); for (const c of ((j && j.data) || [])) items.push(normConv(c, net, kind)); }
+      catch (e) { erreurs.push(net + " " + kind + " : " + String(e.message || e).slice(0, 120)); }
+    }
+    items.sort((a, b) => b.at.localeCompare(a.at)); items.erreurs = erreurs;
+    inboxCache.set(blog, { at: Date.now(), items }); return items;
+  }
+  const clientBlog = async name => { const b = await blogFor(String(name || "")); if (!b) throw Object.assign(new Error("Pas de marque Metricool pour ce client."), { status: 400 }); return b; };
+  app.get("/api/g-inbox", auth, wrap(async (req, res) => {
+    const blog = await clientBlog(req.query.client), items = await inboxOf(blog, req.query.frais === "1");
+    res.json({ items: items.slice(0, 80), nouveaux: items.filter(x => x.status === "PENDING").length, erreurs: items.erreurs || [] });
+  }));
+  // Pastilles : nombre de conversations nouvelles par client (5 min en mémoire, une marque après l'autre)
+  let pastilles = { at: 0, parClient: {}, enCours: null };
+  app.get("/api/g-inbox-pastilles", auth, wrap(async (req, res) => {
+    if (Date.now() - pastilles.at > 300000 && !pastilles.enCours) pastilles.enCours = (async () => {
+      const parClient = {}; const cs = (await docsOf("clients")).filter(c => c.name && !c.archived);
+      for (const c of cs) { const b = await blogFor(c.name).catch(() => ""); if (!b) continue; try { const n = (await inboxOf(b)).filter(x => x.status === "PENDING").length; if (n) parClient[c.name] = n; } catch (e) {} }
+      pastilles = { at: Date.now(), parClient, enCours: null };
+    })().catch(() => { pastilles.enCours = null; });
+    if (!pastilles.at && pastilles.enCours) await pastilles.enCours;
+    res.json({ parClient: pastilles.parClient });
+  }));
+  const typeConv = k => k === "comment" ? "comment" : "message";
+  app.post("/api/g-inbox/statut", auth, wrap(async (req, res) => {
+    const b = req.body || {}, blog = await clientBlog(b.client), net = String(b.network || "").toLowerCase(), st = ["READ", "PENDING", "RESOLVED"].includes(b.status) ? b.status : "READ";
+    if (!INBOX_NETS.includes(net) || !b.id) return res.status(400).json({ error: "Conversation inconnue." });
+    await mc("PUT", "/v2/inbox/status", { blogId: blog }, { provider: net, conversationType: typeConv(b.kind), conversationId: String(b.id), status: st });
+    const hit = inboxCache.get(blog); if (hit) { const x = hit.items.find(y => y.id === String(b.id)); if (x) x.status = st; }
+    if (pastilles.parClient[b.client] && st !== "PENDING") { pastilles.parClient[b.client] = Math.max(0, pastilles.parClient[b.client] - 1); if (!pastilles.parClient[b.client]) delete pastilles.parClient[b.client]; }
+    res.json({ ok: true });
+  }));
+  app.post("/api/g-inbox/repondre", auth, wrap(async (req, res) => {
+    const b = req.body || {}, blog = await clientBlog(b.client), net = String(b.network || "").toLowerCase(), text = String(b.text || "").trim().slice(0, 1000);
+    if (!INBOX_NETS.includes(net) || !text) return res.status(400).json({ error: "Réponse vide ou réseau inconnu." });
+    if (b.kind === "comment") { if (!b.objectId) return res.status(400).json({ error: "Commentaire inconnu." }); await mc("POST", "/v2/inbox/post-comments", { blogId: blog }, { provider: net, text, objectId: String(b.objectId) }); }
+    else { if (!b.id || !b.recipient) return res.status(400).json({ error: "Conversation inconnue." }); await mc("POST", "/v2/inbox/conversations", { blogId: blog }, { provider: net, text, recipient: String(b.recipient), conversationId: String(b.id) }); }
+    inboxCache.delete(blog); res.json({ ok: true });
+  }));
+
+  // Réponses proposées par Claude (Matis, 07/12/2026 : « proposer des réponses automatiques, qu'on peut valider ou modifier »)
+  app.post("/api/g-inbox/proposer", auth, wrap(async (req, res) => {
+    const b = req.body || {}, name = String(b.client || "").slice(0, 120);
+    if (!process.env.ANTHROPIC_API_KEY) return res.status(400).json({ error: "La clé Claude n’est pas sur le serveur." });
+    const fil = (Array.isArray(b.messages) ? b.messages : []).slice(-8).map(m => (m.self ? name : (m.who || "La personne")) + " : " + String(m.text || "").slice(0, 600)).join("\n");
+    if (!name || !fil) return res.status(400).json({ error: "Rien à quoi répondre." });
+    const { fiche, strat } = await clientContext(name);
+    const system = "Tu réponds, au nom d'une entreprise cliente de l'Agence Gacolet, aux messages privés et aux commentaires reçus sur ses réseaux sociaux. "
+      + "Tu écris comme l'entreprise elle-même (jamais au nom de l'agence), au ton du client, en français, brièvement (une à trois phrases ; un commentaire public appelle une réponse plus courte qu'un message privé). "
+      + "Règles : un émoji au plus, pas de tiret long, pas de formule toute faite, pas de marque d'écriture automatique, aucune promesse de prix, de délai ou de disponibilité, aucun chiffre inventé. "
+      + "Si la demande appelle un devis ou des détails, invite à écrire ou appeler avec les coordonnées connues. Si le message est une prospection, une arnaque ou hors sujet, propose une réponse polie et courte ou rien.";
+    const ctx = "Entreprise : " + name + "\nÀ retenir : " + (fiche.remember || "") + "\nCoordonnées : " + [fiche.tel, fiche.email, fiche.address].filter(Boolean).join(" · ") + "\n\nStratégie (extrait) :\n" + String(strat || "").slice(0, 3000);
+    const quoi = b.kind === "comment" ? "Commentaire public sous la publication : « " + String((b.post && b.post.text) || "").slice(0, 400) + " »" : "Message privé";
+    const client = new Anthropic();
+    const r = await client.beta.messages.create({
+      model: "claude-opus-5-5", max_tokens: 1500, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+      system, output_config: { effort: "low", format: { type: "json_schema", schema: { type: "object", properties: { propositions: { type: "array", items: { type: "string" } } }, required: ["propositions"], additionalProperties: false } } },
+      messages: [{ role: "user", content: ctx + "\n\n" + quoi + " sur " + String(b.network || "") + ".\nÉchange :\n" + fil + "\n\nÉcris deux réponses possibles, différentes, à envoyer telles quelles." }],
+    });
+    if (r.stop_reason === "refusal") return res.status(422).json({ error: "Claude a refusé cette demande." });
+    const txt = (r.content || []).filter(x => x.type === "text").map(x => x.text).join("");
+    let props = []; try { props = JSON.parse(txt).propositions || []; } catch (e) { props = [txt]; }
+    res.json({ propositions: props.slice(0, 2).map(x => String(x).trim()).filter(Boolean) });
   }));
 
   // Programmation dans Metricool (Instagram et Facebook) ; le média est servi par l'appli à une adresse publique impossible à deviner
