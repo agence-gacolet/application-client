@@ -204,39 +204,57 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
   setInterval(() => { if (process.env.METRICOOL_USER_TOKEN) guetteRefus().catch(e => console.error("guette refus", e.message)); }, 180000).unref();
 
   // Banc d'essai complet sur la marque d'essai : envoi en vérification, refus avec note, retour créé, correction, renvoi en vérification, ménage
+  // Banc d'essai des retours, en deux temps (Matis, 07/12/2026 : « tu n'as pas le droit à l'erreur ») :
+  //  mode « creer » : publication d'essai envoyée en vérification à agencegacolet@gmail.com (seul le relecteur peut refuser, par le lien du courriel) ;
+  //  mode « suite » (id) : refus lu, retour créé dans l'appli, correction approuvée, renvoi en vérification avec le nouveau texte, puis ménage ;
+  //  mode « menage » : retire publications, retours et décisions d'essai.
   app.post("/api/g-essai-retours", auth, wrap(async (req, res) => {
     if (!process.env.METRICOOL_USER_TOKEN) return res.status(400).json({ error: "La clé Metricool n'est pas sur le serveur." });
-    const BLOG = "6875110", MAIL = "agencegacolet@gmail.com", out = { etapes: [] }, pas = (n, ok, info) => out.etapes.push({ etape: n, ok: !!ok, info: info || "" });
+    const BLOG = "6875110", MAIL = "agencegacolet@gmail.com", JOUR = "2026-12-21", out = { etapes: [] }, pas = (n, ok, info) => out.etapes.push({ etape: n, ok: !!ok, info: info || "" });
+    const mode = String((req.body && req.body.mode) || "");
     const cl = await db.one("SELECT id, name FROM clients WHERE metricool_blog_id = ?", [BLOG]);
     if (!cl) return res.status(400).json({ error: "Aucun client relié à la marque d'essai." });
-    let p0, id, retourId;
-    try {
-      const info = { publicationDate: { dateTime: "2026-12-21T21:00:00", timezone: "Europe/Paris" }, text: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R", providers: [{ network: "instagram" }],
+    const essais = async () => (await postBrut(BLOG, "0", JOUR)).tous.filter(x => /ESSAI AUTOMATIQUE AGENCE GACOLET/.test(x.text || ""));
+    const menage = async () => {
+      let n = 0; for (const x of await essais()) { try { await ctx().mc("DELETE", "/v2/scheduler/posts/" + x.id, { blogId: BLOG }); n++; } catch (e) {} }
+      let r = 0; for (const row of await db.all("SELECT id, data FROM docs WHERE col = 'retours' AND deleted = 0")) { let d; try { d = JSON.parse(row.data || "{}"); } catch (e) { continue; }
+        if (String(d.clientId) === String(cl.id) && /ESSAI/i.test(String(d.titre || "") + String(d.note || ""))) { await db.run("UPDATE docs SET deleted = 1 WHERE col = 'retours' AND id = ?", [row.id]); await db.run("DELETE FROM decisions WHERE id = ?", [Number(String(row.id).slice(1))]).catch(() => {}); r++; } }
+      const restes = (await essais()).length; return { supprimees: n, retours_retires: r, restes };
+    };
+    if (mode === "menage") return res.json(await menage());
+    if (mode === "creer") {
+      const info = { publicationDate: { dateTime: JOUR + "T21:00:00", timezone: "Europe/Paris" }, text: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R", providers: [{ network: "instagram" }],
         media: [base(req) + "/icon-512.png"], autoPublish: true, draft: false, shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] },
-        instagramData: { type: "POST", showReelOnFeed: true }, postApprovalData: verifData(["id:" + process.env.METRICOOL_USER_ID]) };
-      const r = await ctx().mc("POST", "/v2/scheduler/posts", { blogId: BLOG }, info); id = String((r && (r.id || (r.data && r.data.id))) || "");
-      p0 = (await postBrut(BLOG, id, "2026-12-21")).post;
-      pas("1. envoi en vérification", p0 && p0.postApprovalData && p0.postApprovalData.approvalStatus === "pending", p0 ? (p0.postApprovalData || {}).approvalStatus : "introuvable");
-      const ev = ((p0 && p0.postApprovalData && p0.postApprovalData.approvalEvents) || [])[0] || {};
-      await ctx().mc("PUT", "/v2/scheduler/posts/" + id + "/approvals", { blogId: BLOG }, { postUuid: p0.uuid, reviewerId: ev.reviewerId, status: "rejected", noteContent: "Essai : ajouter le numéro de téléphone" });
-      const p1 = (await postBrut(BLOG, id, "2026-12-21")).tous.find(x => x.uuid === p0.uuid);
-      pas("2. refus du client avec note", p1 && p1.postApprovalData && p1.postApprovalData.approvalStatus === "rejected", p1 ? (p1.postApprovalData || {}).approvalStatus + ", relecteur " + (ev.reviewerId == null ? "sans identifiant" : "identifiant " + ev.reviewerId) : "introuvable");
-      const crees = await guetteRefus(BLOG, true); retourId = crees[0];
-      const rt = retourId ? await current("retours", retourId) : null;
-      pas("3. retour créé dans l'appli", !!rt, rt ? "note : « " + rt.note + " », état " + (rt.auto || {}).etat : "aucun");
-      if (rt) {
-        await majAuto(retourId, { etat: "proposée", texte: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R corrigée 04 00 00 00 00" });
-        const fauxReq = { user: req.user, body: {}, params: { id: retourId }, get: req.get.bind(req), protocol: req.protocol };
-        const rep = await new Promise(resolve => { const fauxRes = { status(c) { this.c = c; return this; }, json(j) { resolve(Object.assign({ code: this.c || 200 }, j)); } }; approuverRoute(fauxReq, fauxRes); });
-        pas("4. correction approuvée", rep.ok, rep.error || rep.post || "");
-        const p2 = (await postBrut(BLOG, id, "2026-12-21")).tous.find(x => x.uuid === p0.uuid);
-        pas("5. renvoyée en vérification avec le nouveau texte", p2 && /corrigée/.test(p2.text || "") && p2.postApprovalData && p2.postApprovalData.approvalStatus === "pending",
-          p2 ? "texte corrigé : " + /corrigée/.test(p2.text || "") + ", vérification : " + ((p2.postApprovalData || {}).approvalStatus || "aucune") + ", brouillon : " + !!p2.draft : "introuvable");
+        instagramData: { type: "POST", showReelOnFeed: true }, postApprovalData: verifData([MAIL]) };
+      try { const r = await ctx().mc("POST", "/v2/scheduler/posts", { blogId: BLOG }, info); out.id = String((r && (r.id || (r.data && r.data.id))) || "");
+        const p0 = (await postBrut(BLOG, out.id, JOUR)).post, a = (p0 && p0.postApprovalData) || {};
+        pas("1. envoi en vérification", a.approvalStatus === "pending" && !p0.draft, (a.approvalStatus || "introuvable") + ", relecteurs " + (a.approvalEvents || []).map(e => e.reviewerMail).join(", ") + ", brouillon " + !!(p0 && p0.draft));
+      } catch (e) { pas("1. envoi en vérification", false, String(e.message || e).slice(0, 300)); }
+      out.ok = out.etapes.every(e => e.ok); return res.json(out);
+    }
+    if (mode !== "suite") return res.status(400).json({ error: "mode : creer, suite ou menage" });
+    let retourId = "";
+    try {
+      const p1 = (await essais())[0], a = (p1 && p1.postApprovalData) || {};
+      pas("2. refus du client avec note (par le lien du courriel)", a.approvalStatus === "rejected", p1 ? (a.approvalStatus || "aucune vérification") : "publication d'essai introuvable");
+      if (a.approvalStatus === "rejected") {
+        const crees = await guetteRefus(BLOG, true); retourId = crees[0] || "";
+        if (!retourId) { const row = (await db.all("SELECT id, data FROM docs WHERE col = 'retours' AND deleted = 0")).find(r => { try { return JSON.parse(r.data || "{}").postId === "mc" + p1.id; } catch (e) { return false; } }); retourId = row ? row.id : ""; }
+        const rt = retourId ? await current("retours", retourId) : null;
+        pas("3. retour créé dans l'appli avec la note", !!(rt && rt.note), rt ? "note : « " + rt.note + " », état " + (rt.auto || {}).etat + (crees.length ? "" : " (déjà créé par la veille des 3 min)") : "aucun");
+        if (rt) {
+          await majAuto(retourId, { etat: "proposée", texte: "ESSAI AUTOMATIQUE AGENCE GACOLET - NE PAS PUBLIER R corrigée 04 00 00 00 00" });
+          const fauxReq = { user: req.user, body: {}, params: { id: retourId }, get: req.get.bind(req), protocol: req.protocol };
+          const rep = await new Promise(resolve => { const fauxRes = { status(c) { this.c = c; return this; }, json(j) { resolve(Object.assign({ code: this.c || 200 }, j)); } }; approuverRoute(fauxReq, fauxRes); });
+          pas("4. correction approuvée", rep.ok, rep.error || "");
+          const p2 = (await essais()).find(x => x.uuid === p1.uuid) || (await essais())[0], a2 = (p2 && p2.postApprovalData) || {};
+          pas("5. renvoyée en vérification avec le nouveau texte", p2 && /corrigée/.test(p2.text || "") && a2.approvalStatus === "pending" && !p2.draft,
+            p2 ? "texte corrigé " + /corrigée/.test(p2.text || "") + ", vérification " + (a2.approvalStatus || "aucune") + ", relecteurs " + (a2.approvalEvents || []).filter(e => !e.deleted).map(e => e.reviewerMail + " " + e.status).join(", ") + ", brouillon " + !!p2.draft : "introuvable");
+          const rt2 = await current("retours", retourId); pas("6. retour marqué traité", !!(rt2 && rt2.traite), rt2 ? String(rt2.metricool || "") : "");
+        }
       }
     } catch (e) { pas("erreur", false, String(e.message || e).slice(0, 300)); }
-    // Ménage : publications d'essai de la marque, retour et décision d'essai
-    try { const { tous } = await postBrut(BLOG, id || "0", "2026-12-21"); for (const x of tous.filter(x => /ESSAI AUTOMATIQUE AGENCE GACOLET/.test(x.text || ""))) await ctx().mc("DELETE", "/v2/scheduler/posts/" + x.id, { blogId: BLOG }); pas("6. ménage Metricool", true); } catch (e) { pas("6. ménage Metricool", false, e.message); }
-    if (retourId) { await db.run("UPDATE docs SET deleted = 1 WHERE col = 'retours' AND id = ?", [retourId]); await db.run("DELETE FROM decisions WHERE id = ?", [Number(retourId.slice(1))]).catch(() => {}); }
+    if (!(req.body && req.body.garder)) { const m = await menage(); pas("7. ménage", m.restes === 0, JSON.stringify(m)); }
     out.ok = out.etapes.every(e => e.ok); res.json(out);
   }));
 };
