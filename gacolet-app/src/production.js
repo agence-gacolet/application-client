@@ -216,10 +216,12 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
   async function inboxOf(blog, frais) {
     const hit = inboxCache.get(blog); if (!frais && hit && Date.now() - hit.at < 90000) return hit.items;
     const nets = (await netsOf(blog)).filter(n => INBOX_NETS.includes(n)), items = [], erreurs = [];
-    for (const net of nets) for (const [ch, kind] of [["/v2/inbox/conversations", "message"], ["/v2/inbox/post-comments", "comment"]]) {
+    // Tous les réseaux en même temps (avant : l'un après l'autre, 3 min pour les pastilles de tous les clients)
+    const appels = []; for (const net of nets) for (const [ch, kind] of [["/v2/inbox/conversations", "message"], ["/v2/inbox/post-comments", "comment"]]) if (!(net === "youtube" && kind === "message")) appels.push([net, ch, kind]);   // YouTube : pas de messages privés (Metricool répond 500)
+    await Promise.all(appels.map(async ([net, ch, kind]) => {
       try { const j = await mc("GET", ch, { blogId: blog, provider: net }); for (const c of ((j && j.data) || [])) items.push(normConv(c, net, kind)); }
       catch (e) { erreurs.push(net + " " + kind + " : " + String(e.message || e).slice(0, 120)); }
-    }
+    }));
     items.sort((a, b) => b.at.localeCompare(a.at)); items.erreurs = erreurs;
     inboxCache.set(blog, { at: Date.now(), items }); return items;
   }
@@ -228,16 +230,28 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     const blog = await clientBlog(req.query.client), items = await inboxOf(blog, req.query.frais === "1");
     res.json({ items: items.slice(0, 80), nouveaux: items.filter(x => x.status === "PENDING").length, erreurs: items.erreurs || [] });
   }));
-  // Pastilles : nombre de conversations nouvelles par client (5 min en mémoire, une marque après l'autre)
-  let pastilles = { at: 0, parClient: {}, enCours: null };
-  app.get("/api/g-inbox-pastilles", auth, wrap(async (req, res) => {
-    if (Date.now() - pastilles.at > 300000 && !pastilles.enCours) pastilles.enCours = (async () => {
-      const parClient = {}; const cs = (await docsOf("clients")).filter(c => c.name && !c.archived);
-      for (const c of cs) { const b = await blogFor(c.name).catch(() => ""); if (!b) continue; try { const n = (await inboxOf(b)).filter(x => x.status === "PENDING").length; if (n) parClient[c.name] = n; } catch (e) {} }
-      pastilles = { at: Date.now(), parClient, enCours: null };
+  // Pastilles : nombre de conversations nouvelles par client. Calculées en fond toutes les 3 min (4 marques à la fois),
+  // la route répond tout de suite avec le dernier calcul (Matis, 07/12/2026 : « tout actualisé en continu »).
+  let pastilles = { at: 0, parClient: {}, enCours: null, ms: 0 };
+  function calculePastilles() {
+    if (pastilles.enCours || !process.env.METRICOOL_USER_TOKEN) return pastilles.enCours;
+    const t0 = Date.now();
+    pastilles.enCours = (async () => {
+      const parClient = {}, cs = (await docsOf("clients")).filter(c => c.name && !c.archived); let k = 0;
+      const un = async () => { while (k < cs.length) { const c = cs[k++]; const b = await blogFor(c.name).catch(() => ""); if (!b) continue;
+        try { const n = (await inboxOf(b, true)).filter(x => x.status === "PENDING").length; if (n) parClient[c.name] = n; } catch (e) {} } };
+      await Promise.all([un(), un(), un(), un()]);
+      pastilles = { at: Date.now(), parClient, enCours: null, ms: Date.now() - t0 };
     })().catch(() => { pastilles.enCours = null; });
-    if (!pastilles.at && pastilles.enCours) await pastilles.enCours;
-    res.json({ parClient: pastilles.parClient });
+    return pastilles.enCours;
+  }
+  setTimeout(calculePastilles, 20000).unref();
+  setInterval(calculePastilles, 180000).unref();
+  app.get("/api/g-inbox-pastilles", auth, wrap(async (req, res) => {
+    if (Date.now() - pastilles.at > 180000) calculePastilles();
+    // Premier calcul après un redémarrage : on attend au plus 20 s, sinon réponse vide et pastilles au prochain passage
+    if (!pastilles.at && pastilles.enCours) await Promise.race([pastilles.enCours, new Promise(ok => setTimeout(ok, 20000))]);
+    res.json({ parClient: pastilles.parClient, at: pastilles.at ? new Date(pastilles.at).toISOString() : "", calcul_ms: pastilles.ms });
   }));
   const typeConv = k => k === "comment" ? "comment" : "message";
   app.post("/api/g-inbox/statut", auth, wrap(async (req, res) => {
