@@ -5,6 +5,9 @@ const Anthropic = require("@anthropic-ai/sdk");
 
 module.exports = function production({ app, auth, wrap, db, current, put, fiches, pubPlan, persistKey, macAuth, upDir }) {
   const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const relecteurDe = f => { const m = String((f && f.email) || "").trim().toLowerCase(); return /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/.test(m) ? m : ""; };
+  // Bloc de vérification, comme le bouton « Envoyer en vérification » du site Metricool (lu dans son code le 07/12/2026)
+  const verifMetricool = mail => ({ approvalCriteria: "any", saveData: true, sendMailToReviewers: true, approvalEvents: [{ reviewerId: null, reviewerMail: mail, status: "pending" }], anonymousReviewerLanguage: "fr" });
   const docsOf = async col => (await db.all("SELECT id, data FROM docs WHERE col = ? AND deleted = 0", [col])).map(r => { try { return Object.assign({ id: r.id }, JSON.parse(r.data || "{}")); } catch (e) { return null; } }).filter(Boolean);
   // Marques hors Publications (pas d'objectif mensuel) : l'agence et Gabriel
   const EXTRA = [["Agence Gacolet", "6874994", 0, 0], ["Gabriel", "6875110", 0, 0]];
@@ -196,6 +199,10 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     // Mode : « draft » = brouillon Metricool ; « review » = brouillon soumis au client dans son espace (À valider), programmé tout seul quand il valide ; « publish » = programmé
     const mode = ["draft", "review", "publish"].includes(b.mode) ? b.mode : "review";
     let aValider = 0;   // publications soumises au client : une seule notification à la fin du dépôt (Matis, 04/12/2026)
+    // « Envoyer en validation » = vérification Metricool (Matis, 07/12/2026 : les clients n'ont pas encore l'appli) :
+    // le courriel de la fiche client est relecteur externe, Metricool lui envoie le lien de validation ; une fois validée, elle part toute seule.
+    // Fiche sans courriel : brouillon, comme avant, avec un avertissement.
+    const relecteur = mode === "review" ? relecteurDe((await docsOf("clients")).find(c => norm(c.name) === norm(name))) : "";
     for (const it of (Array.isArray(b.items) ? b.items : []).slice(0, 20)) {
       const url = String(it.url || ""); if (!/^\/f\/[a-f0-9]{32}(\.[a-z0-9]{1,7})?$/.test(url)) { out.push({ ok: false, id: it.id || "", error: "Fichier invalide." }); continue; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(it.date || "") || !/^\d{2}:\d{2}$/.test(it.time || "")) { out.push({ ok: false, id: it.id || "", error: "Date ou heure invalide." }); continue; }
@@ -208,7 +215,8 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
       if (!nets.length) { out.push({ ok: false, id: it.id || "", error: "Aucun réseau possible pour ce type de publication." }); continue; }
       const T = type === "story" ? "STORY" : type === "reel" ? "REEL" : "POST", text = String(it.text || "").slice(0, 2200);
       const info = { publicationDate: { dateTime: it.date + "T" + it.time + ":00", timezone: "Europe/Paris" }, text: type === "story" ? "" : text, providers: nets.map(network => ({ network })),
-        media: [base + url], autoPublish: true, draft: mode !== "publish", shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] } };
+        media: [base + url], autoPublish: true, draft: mode === "draft" || (mode === "review" && !relecteur), shortener: false, descendants: [], firstCommentText: "", hasNotReadNotes: false, mediaAltText: [], smartLinkData: { ids: [] } };
+      if (mode === "review" && relecteur) info.postApprovalData = verifMetricool(relecteur);
       if (nets.includes("instagram")) info.instagramData = { type: T, showReelOnFeed: true };
       if (nets.includes("facebook")) info.facebookData = { type: T };
       if (nets.includes("tiktok")) info.tiktokData = { privacyOption: "PUBLIC_TO_EVERYONE", disableComment: false, disableDuet: false, disableStitch: false };
@@ -223,7 +231,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
         if (id && fiches) { try { const fid = await fiches.deposee(/^[\w.-]{1,120}$/.test(String(it.fiche || "")) ? String(it.fiche) : "", { mode, date: it.date, client: name, name: it.name, mcId: id, by: req.user && req.user.name });
           if (fid) await put("_fsuivi", fid, { fiche: fid, blog, post: String(id), file: url.slice(3), date: it.date, at: new Date().toISOString() }); } catch (e) { console.error("fiche du Dépôt", e); } }
         const did = draftId(it.id); if (did) await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_depot' AND id = ?", [new Date().toISOString(), did]);
-        out.push({ ok: true, id: it.id || "", date: it.date, time: it.time, mode }); }
+        out.push({ ok: true, id: it.id || "", date: it.date, time: it.time, mode, ...(mode === "review" ? (relecteur ? { relecteur } : { avertissement: "Pas de courriel dans la fiche client de " + name + " : publication mise en brouillon dans Metricool, sans envoi au client." }) : {}) }); }
       catch (e) { out.push({ ok: false, id: it.id || "", error: e.message }); }
     }
     if (aValider && app.locals.pushClient) { try { const cs = await db.all("SELECT id, name, metricool_blog_id FROM clients WHERE active = 1"), c = cs.find(x => String(x.metricool_blog_id) === String(blog)) || cs.find(x => norm(x.name) === norm(name));
@@ -420,6 +428,15 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
       return res.json(out);
     }
     if ((await essaisPresents()).length) return res.status(409).json({ error: "Des publications d'essai traînent encore : lancer d'abord le nettoyage." });
+    // Essai de l'envoi en vérification Metricool : une publication d'essai, relecteur = courriel de l'agence, relue puis supprimée
+    if (req.body && req.body.mode === "envoi-verif") {
+      const info = infoEssai(base, nets, "2026-12-20", "21:00", "V"); info.draft = false; info.postApprovalData = verifMetricool("agencegacolet@gmail.com");
+      const out = {}; try { const r = await mc("POST", "/v2/scheduler/posts", { blogId: BLOG_ESSAI }, info); out.id = String((r && (r.id || (r.data && r.data.id))) || ""); } catch (e) { out.erreur = String(e.message || e).slice(0, 400); return res.json(out); }
+      await pause(1500); const vu = (await essaisPresents()).find(x => String(x.id) === out.id);
+      out.lu = !!vu; out.brouillon = vu ? !!vu.draft : null; out.verification = vu && vu.postApprovalData ? { statut: vu.postApprovalData.approvalStatus, critere: vu.postApprovalData.approvalCriteria, relecteurs: (vu.postApprovalData.approvalEvents || []).map(e => e.reviewerMail + " " + e.status) } : null;
+      if (!(req.body && req.body.garder)) out.menage = await nettoieEssai();
+      return res.json(out);
+    }
     // Essai d'une seule publication : création, lecture, suppression, contrôle
     if (req.body && req.body.mode === "un") {
       const out = { reseaux: nets }; let t0 = Date.now();

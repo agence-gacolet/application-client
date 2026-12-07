@@ -1968,7 +1968,7 @@ function prodDrop(clients, host, opts){ opts = opts || {};
     fi.onchange = () => add(fi.files); dz.ondragover = e => { e.preventDefault(); dz.classList.add("on"); }; dz.ondragleave = () => dz.classList.remove("on"); dz.ondrop = e => { e.preventDefault(); dz.classList.remove("on"); add(e.dataTransfer.files); };
     f.appendChild(dz);
     const ml = el("div","form-who"); ml.appendChild(el("div","flabel","Envoi dans Metricool"));
-    const mnote = el("p","note"); const MODES = { draft: "Brouillon : rien n’est publié, à reprendre dans Metricool.", review: "Validation client : la publication apparaît dans l’onglet « À valider » de son espace ; quand il valide, elle est programmée toute seule.", publish: "Programmer : publiée à la date choisie, sans validation." };
+    const mnote = el("p","note"); const MODES = { draft: "Brouillon : rien n’est publié, à reprendre dans Metricool.", review: "Validation client : Metricool envoie au client, à l’adresse de sa fiche, un lien pour valider ; une fois validée, elle part toute seule à la date choisie.", publish: "Programmer : publiée à la date choisie, sans validation." };
     const mkSeg = () => segm([["draft","Brouillon"],["review","Validation client"],["publish","Programmer"]], mode, v => { mode = v; S.ui.prodMode = v; remember(); mnote.textContent = MODES[v]; const n2 = mkSeg(); sg.replaceWith(n2); sg = n2; draw(); });
     let sg = mkSeg(); ml.appendChild(sg);
     mnote.textContent = MODES[mode]; ml.appendChild(mnote); f.appendChild(ml);
@@ -2008,7 +2008,8 @@ function prodDrop(clients, host, opts){ opts = opts || {};
         const ok = r.results.filter(x => x.ok).length, ko = r.results.filter(x => !x.ok), done = new Set(r.results.filter(x => x.ok && x.id).map(x => x.id));
         // Seuls les fichiers bien reçus par Metricool quittent le dépôt (le serveur les a déjà retirés) : un échec ne fait rien disparaître, un nouvel essai ne crée pas de doublon
         for (let k = items.length - 1; k >= 0; k--) if (done.has(items[k].id)){ delete PD.sent[items[k].id]; items.splice(k, 1); } PD.save();
-        if (ko.length) toast((ok ? ok + " envoyée(s), " : "") + ko.length + " refusée(s) : " + ko[0].error); else { toast(ok + " publication" + (ok > 1 ? "s" : "") + (mode === "draft" ? " en brouillon dans Metricool" : mode === "review" ? " envoyée" + (ok > 1 ? "s" : "") + " en validation à " + client : " programmée" + (ok > 1 ? "s" : "") + " dans Metricool") + "."); if (!shown().length) (host ? render() : closeModal()); }
+        const av = r.results.find(x => x.ok && x.avertissement);
+        if (ko.length) toast((ok ? ok + " envoyée(s), " : "") + ko.length + " refusée(s) : " + ko[0].error); else if (av) { toast(av.avertissement + " Ajoute son courriel dans sa fiche client."); if (!shown().length) (host ? render() : closeModal()); } else { toast(ok + " publication" + (ok > 1 ? "s" : "") + (mode === "draft" ? " en brouillon dans Metricool" : mode === "review" ? " envoyée" + (ok > 1 ? "s" : "") + " en validation à " + client : " programmée" + (ok > 1 ? "s" : "") + " dans Metricool") + "."); if (!shown().length) (host ? render() : closeModal()); }
         if (typeof loadPubs === "function") loadPubs(S.ui.pubM || monthKey(), true);
       } catch(e){ toast(e.message); } PD.sending = false; b.disabled = false; b.textContent = lab; draw(); };
     const act = el("div","actions"); const go = btn(VERB(),"lemon pd-go", () => sendList(shown(), go));
