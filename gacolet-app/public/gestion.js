@@ -2151,7 +2151,7 @@ function vReels(root){
     const m = el("div","rf-meta"); m.appendChild(clientTag(c)); m.appendChild(el("b", null, it.name.replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " ")));
     const sub = [it.by ? "déposé par " + it.by : "", it.at ? "le " + fmtD(String(it.at).slice(0, 10)) : ""].filter(Boolean).join(" "); if (sub) m.appendChild(el("div","note", sub));
     t.appendChild(m);
-    const a = el("div","rf-act"); const b1 = btn("Envoyer au Dépôt","sm lemon", () => rfToDepot(c, it)); b1.disabled = !it.url || !writable(); a.appendChild(b1);
+    const a = el("div","rf-act"); const b1 = btn("Envoyer au Dépôt","sm send", () => rfToDepot(c, it)); b1.disabled = !it.url || !writable(); a.appendChild(b1);
     if (it.url){ const dl = el("a","btn sm","Télécharger"); dl.href = it.url; dl.download = it.name; a.appendChild(dl); }
     const b3 = btn("Supprimer","sm", () => rfDelete(c, it, true)); b3.disabled = !writable() || !!it.busy; a.appendChild(b3);
     t.appendChild(a); grid.appendChild(t); });
@@ -3102,7 +3102,7 @@ function vcStage(){
   const hd = el("div","vc-sh"); hd.append(el("b",null,VC.label), el("span","muted", VC.peers.size ? (VC.peers.size + 1) + " personnes" : "En attente des autres"));
   const body = el("div","vc-body"); const ch = el("section","vc-chat"); ch.appendChild(el("h3",null,"Discussion du salon"));
   const ms = el("div","vc-msgs"); ms.id = "vc-msgs"; ch.appendChild(ms);
-  const f = el("form","vc-cf"); const inp = el("input"); inp.id = "vc-in"; inp.placeholder = "Écrire dans le salon"; inp.maxLength = 2000; inp.autocomplete = "off"; const sb = el("button","btn sm lemon","Envoyer"); sb.type = "submit"; f.append(inp, sb);
+  const f = el("form","vc-cf"); const inp = el("input"); inp.id = "vc-in"; inp.placeholder = "Écrire dans le salon"; inp.maxLength = 2000; inp.autocomplete = "off"; const sb = el("button","btn sm send","Envoyer"); sb.type = "submit"; f.append(inp, sb);
   f.onsubmit = async e => { e.preventDefault(); const t = inp.value.trim(); if (!t || !VC.room) return; inp.value = ""; VC.chat.push({ name: me, text: t, mine: true }); vcChat(); try { await GC.api("POST","/api/rtc/chat",{ room: VC.room, pid: VC.pid, text: t }); } catch(x){} };
   ch.appendChild(f); body.append(grid, ch);
   st.append(hd, body, vcControls()); vcChat();
@@ -3215,6 +3215,9 @@ window.addEventListener("beforeunload", () => { if (VC.room) navigator.sendBeaco
 /* Messagerie en direct : réponses, réactions, « en train d’écrire », « vu », sans saut de page */
 const REACTS = ["👍","❤️","😂","😮","🙏","🔥"];
 const MSG_SHOWN = new Set(); let MSG_CH = "", SEEN_SENT = "", TYPING_AT = 0;
+/* Seuls les derniers messages de la conversation sont affichés : avec des milliers de bulles, chaque lettre tapée recalculait toute la page (Matis, 09/12/2026) */
+const MSG_PAGE = 150, MSG_LIM = {}; let MSG_OLDER = null;
+function msgShowOlder(ch, n, then){ const l = document.getElementById("chat-list"); MSG_OLDER = l ? { ch, h: l.scrollHeight, top: l.scrollTop, then } : null; MSG_LIM[ch] = Math.max(MSG_LIM[ch] || MSG_PAGE, n || 0) + (n ? 0 : MSG_PAGE); render(); }
 async function react(m, e){ const me = S.me || "Gabriel"; const re = Object.assign({}, m.re || {}); const had = (re[e] || []).includes(me);
   Object.keys(re).forEach(k => { re[k] = (re[k] || []).filter(n => n !== me); if (!re[k].length) delete re[k]; }); if (!had) re[e] = (re[e] || []).concat(me);
   m.re = re; render(); try { await GC.api("POST","/api/g-react", { id: m.id, e }); } catch(x){ toast(x.message); } }
@@ -3325,8 +3328,10 @@ function vMessagerie(root){
   mediaBegin(); const msgs = S.d.messages.filter(m => m.ch === ch).sort((a,b) => (a.at||"").localeCompare(b.at||""));
   const firstPaint = MSG_CH !== ch; MSG_CH = ch; const lastMine = [...msgs].reverse().find(m => m.who === me);
   if (!msgs.length) list.appendChild(el("p","wa-empty","Aucun message ici pour l’instant. Écris le premier."));
+  const lim = MSG_LIM[ch] || MSG_PAGE, shown = msgs.length > lim ? msgs.slice(-lim) : msgs;
+  if (shown.length < msgs.length){ const ob = el("button","btn sm wa-older","Messages plus anciens"); ob.type = "button"; ob.onclick = () => msgShowOlder(ch); list.appendChild(ob); }
   let prev = null;
-  msgs.forEach(m => {
+  shown.forEach(m => {
     const md = new Date(m.at||0), d = iso(md);
     if (!prev || iso(new Date(prev.at||0)) !== d){ const dl = fmtDL(d); list.appendChild(el("div","wa-day", (d === today() ? "Aujourd’hui" : d === addDays(today(), -1) ? "Hier" : dl.charAt(0).toUpperCase()+dl.slice(1)) + " " + hhmm(md))); prev = null; }
     else if (Date.parse(m.at) - Date.parse(prev.at) > 3600000){ list.appendChild(el("div","wa-day", hhmm(md))); prev = null; }
@@ -3339,7 +3344,7 @@ function vMessagerie(root){
     let nm = null; if (!mine && !grouped){ nm = el("b","wa-name",m.who || ""); nm.onclick = e => { e.stopPropagation(); profileCard(m.who); }; }
     if (m.fwd) bub.appendChild(el("span","wa-fwd","Transféré"));
     if (m.rep){ const q = el("button","wa-quote"); q.type = "button"; q.append(el("b",null,m.rep.who === me ? "Vous" : m.rep.who), el("span",null,m.rep.text || ""));
-      q.onclick = e => { e.stopPropagation(); const t = document.getElementById("m-" + m.rep.id); if (t){ t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } }; bub.appendChild(q); }
+      q.onclick = e => { e.stopPropagation(); const t = document.getElementById("m-" + m.rep.id); if (!t){ const ix = msgs.findIndex(x => x.id === m.rep.id); if (ix >= 0) msgShowOlder(ch, msgs.length - ix + 20, () => { const t2 = document.getElementById("m-" + m.rep.id); if (t2){ t2.scrollIntoView({ block: "center" }); t2.classList.add("flash"); } }); return; } if (t){ t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } }; bub.appendChild(q); }
     (m.files || []).forEach((f, fx) => bub.appendChild(attachEl(f, m.id + ":" + fx)));
     if (m.audio) bub.appendChild(audioFor(m));
     if (m.text) bub.appendChild(linkify(el("div","wa-txt"), m.text));
@@ -3399,7 +3404,7 @@ function vMessagerie(root){
   const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
   const go2 = el("button","wa-send"); go2.type = "submit";
   const ready = () => !!ta.value.trim() || (PENDING.ch === ch && PENDING.files.some(f => f.url));
-  const setBtn = () => { const r = ready(); go2.innerHTML = r ? SEND : MIC; go2.setAttribute("aria-label", r ? "Envoyer" : "Enregistrer un message vocal"); go2.dataset.mode = r ? "send" : "mic"; };
+  const setBtn = () => { const r = ready(); if (go2.dataset.mode === (r ? "send" : "mic")) return; go2.innerHTML = r ? SEND : MIC; go2.setAttribute("aria-label", r ? "Envoyer" : "Enregistrer un message vocal"); go2.dataset.mode = r ? "send" : "mic"; };
   // Hauteur = contenu + bordures (sinon le champ perd 2 px à la première lettre et la barre descend)
   const fit = () => { ta.style.height = "auto"; if (!ta.value) return; ta.style.height = Math.min(140, ta.scrollHeight + ta.offsetHeight - ta.clientHeight) + "px"; };
   ta.oninput = () => { S.ui.msgDraft = ta.value; fit(); setBtn(); if (ta.value.trim()) typingPing(ch); };
@@ -3415,7 +3420,7 @@ function vMessagerie(root){
   form.onsubmit = e => { e.preventDefault(); send(); };
   if (REC && REC.ch === ch){
     const rb = el("div","rec"); const tm = el("b",null,recLabel()); tm.id = "rec-time"; rb.append(el("span","rec-dot"), el("span",null,"Enregistrement"), tm);
-    const cb = btn("Annuler","", () => recStop(true)); const ok = btn("Envoyer le vocal","lemon", () => recStop(false));
+    const cb = btn("Annuler","", () => recStop(true)); const ok = btn("Envoyer le vocal","send", () => recStop(false));
     cb.type = "button"; ok.type = "button";
     form.onsubmit = e => { e.preventDefault(); recStop(false); };
     bar.append(rb, cb, ok);
@@ -3430,9 +3435,10 @@ function vMessagerie(root){
   wrap.append(side, main); root.appendChild(wrap);
   mediaEnd();
   const same = keep && keep.ch === ch, held = same && !keep.bottom;
-  if (held) list.scrollTop = keep.top; mediaStick(list, !held);
+  const older = MSG_OLDER && MSG_OLDER.ch === ch ? MSG_OLDER : null; MSG_OLDER = null;
+  if (older) list.scrollTop = older.top + list.scrollHeight - older.h; else if (held) list.scrollTop = keep.top; mediaStick(list, !held && !older);
   requestAnimationFrame(() => { const l = document.getElementById("chat-list");
-    if (l){ if (l._stick) l.scrollTop = l.scrollHeight; else if (held) l.scrollTop = keep.top; }
+    if (l){ if (older){ l.scrollTop = older.top + l.scrollHeight - older.h; if (older.then) older.then(); } else if (l._stick) l.scrollTop = l.scrollHeight; else if (held) l.scrollTop = keep.top; }
     if (ta.value) fit();
     if (keepIn && same){ ta.focus({ preventScroll: true }); try { ta.setSelectionRange(keepIn.a, keepIn.b); } catch(e){} }
     liveFill(); });
@@ -5281,7 +5287,7 @@ function espWelcome(x, before, after){
     m.appendChild(el("p","muted", "Message proposé pour son groupe avec l’agence, envoyé à ton nom (" + (S.me || "") + "). Relis-le et modifie-le si besoin."));
     const f = el("form","form"); const l = el("label","full"); const ta = el("textarea"); ta.rows = 7; ta.value = text; l.append(el("span",null,"Message"), ta); f.appendChild(l); m.appendChild(f);
     const a = el("div","actions");
-    a.append(btn("Ne pas envoyer","", closeModal), btn("Envoyer","lemon", async () => { const t = ta.value.trim(); if (!t){ ta.focus(); return; }
+    a.append(btn("Ne pas envoyer","", closeModal), btn("Envoyer","send", async () => { const t = ta.value.trim(); if (!t){ ta.focus(); return; }
       try { await save("messages", null, { ch: "cg:" + x.id, text: t, who: S.me || "Gabriel", at: new Date().toISOString() }); closeModal(); toast("Message envoyé à " + x.name + "."); } catch(e){ if (e.message !== "ro") toast(e.message); } }));
     m.appendChild(a);
   });

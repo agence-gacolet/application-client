@@ -349,7 +349,7 @@ function vTournages(root){
       b.appendChild(a);
       if (open){ const no = S.shKind === "no", box = el("div","cl-modbox" + (no ? " no" : "")), ta = el("textarea"); ta.id = "sh-" + s.id; ta.rows = 3;
         ta.placeholder = no ? "Pourquoi cette feuille ne vous convient pas" : "Ce qu’il faut changer, ajouter ou retirer : une vidéo, une personne à filmer, l’heure, le lieu";
-        box.append(el("b",null, no ? "Pourquoi refusez-vous cette feuille ?" : "Qu’est-ce qu’il faut changer ?"), ta, btn("Envoyer à l’agence","lemon", () => {
+        box.append(el("b",null, no ? "Pourquoi refusez-vous cette feuille ?" : "Qu’est-ce qu’il faut changer ?"), ta, btn("Envoyer à l’agence","send", () => {
           if (!ta.value.trim()){ toast("Expliquez ce qu’il faut changer, l’agence en a besoin."); ta.focus(); return; } decideShoot(s, S.shKind, ta.value.trim()); }));
         b.appendChild(box); setTimeout(() => { const t = document.getElementById("sh-" + s.id); if (t && document.activeElement !== t) t.focus({ preventScroll: true }); }, 0); }
     }
@@ -434,7 +434,7 @@ function modSheet(p){
   openModal(m => { m.classList.add("sheet"); const t = el("h3",null,"Qu’est-ce qu’il faut changer ?"); t.id = "mtitle"; m.appendChild(t);
     m.appendChild(el("p","muted", (p.title || typeLabel(p)) + ", " + fmtDL(p.date)));
     const ta = el("textarea"); ta.rows = 4; ta.placeholder = "Par exemple : le texte du deuxième visuel, la musique, la photo de fin"; ta.style.cssText = "width:100%;box-sizing:border-box"; m.appendChild(ta);
-    const a = el("div","actions"); a.append(btn("Annuler","", closeModal), btn("Envoyer à l’agence","lemon", () => { const v = ta.value.trim(); if (!v){ toast("Dites ce qu’il faut changer, l’agence en a besoin."); return; } closeModal(); decide(p, "mod", v); })); m.appendChild(a); });
+    const a = el("div","actions"); a.append(btn("Annuler","", closeModal), btn("Envoyer à l’agence","send", () => { const v = ta.value.trim(); if (!v){ toast("Dites ce qu’il faut changer, l’agence en a besoin."); return; } closeModal(); decide(p, "mod", v); })); m.appendChild(a); });
 }
 const canDecide = p => p.status !== "ok" && !p.published;
 function openBox(p, kind){ S.modOpen = p.id; S.modKind = kind; render(); setTimeout(() => { const t = document.getElementById("mod-" + p.id); if (t){ t.scrollIntoView({ block: "center", behavior: "smooth" }); t.focus(); } }, 0); }
@@ -668,7 +668,7 @@ function vMessagerie(root){
   if (CREC && CREC.ch === ch){
     const rb = el("div","rec"), tm = el("b",null,fmtS((Date.now() - CREC.start) / 1000)); tm.id = "crec-time"; rb.append(el("span","rec-dot"), el("span",null,"Enregistrement"), tm);
     const cb = el("button","btn","Annuler"); cb.type = "button"; cb.onclick = () => crecStop(true);
-    const ok = el("button","btn lemon","Envoyer le vocal"); ok.type = "button"; ok.onclick = () => crecStop(false);
+    const ok = el("button","btn send","Envoyer le vocal"); ok.type = "button"; ok.onclick = () => crecStop(false);
     form.onsubmit = e => { e.preventDefault(); crecStop(false); };
     bar.append(rb, cb, ok);
   } else { setBtn(); const gif = el("button","wa-ic wa-gif","GIF"); gif.type = "button"; gif.title = "Envoyer un GIF"; gif.setAttribute("aria-label", gif.title); gif.onclick = () => gifPicker(ch); const emo = el("button","wa-ic wa-emo"); emo.type = "button"; emo.title = "Smileys"; emo.setAttribute("aria-label", emo.title); emo.innerHTML = EMO_SVG; emo.onclick = () => emojiPanel(emo, ta, () => ta.oninput()); bar.append(fi, clip, gif, emo, ta, go2); }
@@ -738,7 +738,7 @@ function vIdees(root){
     ta.oninput = () => { S.idDraft = ta.value; }; card.appendChild(ta);
     if (!media){ const add = el("button","btn sm","Joindre une photo ou une vidéo"); add.type = "button"; add.onclick = () => fi.click(); card.appendChild(add); }
     const acts = el("div","id-cacts"); const cancel = el("button","btn","Annuler"); cancel.type = "button"; cancel.onclick = () => { S.idMode = ""; S.idDraft = ""; S.pend.idee = []; render(); };
-    const sb = el("button","btn lemon","Envoyer à l’agence"); sb.type = "submit"; acts.append(cancel, sb); card.appendChild(acts);
+    const sb = el("button","btn send","Envoyer à l’agence"); sb.type = "submit"; acts.append(cancel, sb); card.appendChild(acts);
     card.ondragover = e => { e.preventDefault(); card.classList.add("drop"); }; card.ondragleave = () => card.classList.remove("drop");
     card.ondrop = e => { e.preventDefault(); card.classList.remove("drop"); if (e.dataTransfer.files.length) addFiles("idee", e.dataTransfer.files); };
     card.onsubmit = async e => { e.preventDefault();
