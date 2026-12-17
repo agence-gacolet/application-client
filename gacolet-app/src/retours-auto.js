@@ -191,7 +191,12 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
   // Note laissée par le client avec son refus
   async function noteRefus(blog, p) {
     try { const j = await ctx().mc("GET", "/v2/scheduler/posts/" + String(p.id) + "/notes", { blogId: blog }); const arr = Array.isArray(j) ? j : (j && j.data) || [];
-      const s = arr.map(x => String(x.content || x.text || x.noteContent || "").trim()).filter(Boolean); return s[s.length - 1] || ""; } catch (e) { return ""; }
+      const s = arr.map(x => html(String(x.content || x.text || x.noteContent || "")).trim()).filter(Boolean); return s[s.length - 1] || ""; } catch (e) { return ""; }
+  }
+  // Metricool rend les notes avec des codes HTML (&#39; pour l'apostrophe, &amp;, &quot;) : texte du client remis en clair (Matis, 17/12/2026)
+  function html(t) {
+    return t.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
   }
   // Un refus dans Metricool devient un retour, comme une demande faite dans l'espace client : file des corrections, puis approbation de l'équipe
   async function refusMetricool(blog, client, p, opts = {}) {
