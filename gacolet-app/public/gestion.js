@@ -1041,7 +1041,7 @@ function vAccueilV1(root){
   } else if (me === "Clara"){
     // Com de l'agence : anciens posts non repris + fiches du client Agence Gacolet pas encore en validation, dans les 14 jours
     tiles.push([S.d.posts.filter(p => postWho(p) === "Clara" && !POST_DONE.includes(p.status) && p.date >= t0 && p.date <= t14).length
-      + (S.d.idees || []).filter(f => f.client === AGENCE && isISO(f.date) && f.date >= t0 && f.date <= t14 && fiRank(fiStatut(f)) < fiRank("En validation")).length, "posts à préparer", () => { S.ui.agClient = AGENCE; go("agenda"); }]);
+      + (S.d.idees || []).filter(f => f.client === AGENCE && isISO(f.date) && f.date >= t0 && f.date <= t14 && fiRank(fiStatut(f)) < fiRank("Chez le client")).length, "posts à préparer", () => { S.ui.agClient = AGENCE; go("agenda"); }]);
     tiles.push([S.d.cevents.filter(e => !e.done && prepBy(e) && prepBy(e) <= t14 && e.date >= t0).length, "temps forts clients", () => { S.ui.ccTab = "soon"; go("clients"); }]);
   } else {
     tiles.push([S.d.commercial.filter(c => coMine(c) && isISO(c.nextDate) && c.nextDate <= t0).length, "relances", () => go("commercial")]);
@@ -1931,7 +1931,7 @@ function prodDrop(clients, host, opts){ opts = opts || {};
         const lb = el("label","pd-net" + (off ? " off" : "")); const cb = el("input"); cb.type = "checkbox"; cb.checked = !off && it.nets.includes(n); cb.disabled = off;
         cb.onchange = () => { it.nets = cb.checked ? [...new Set(it.nets.concat(n))] : it.nets.filter(x => x !== n); PD.save(); }; lb.append(cb, document.createTextNode(" " + NL[n])); if (off) lb.title = !okN.includes(n) ? "Pas relié à la marque Metricool de ce client" : it.type === "story" ? "La story n’existe que sur Instagram et Facebook" : "YouTube : vidéo seulement"; nw.appendChild(lb); });
       meta.appendChild(nw);
-      // Fiche du contenu (une seule fiche par contenu) : elle passe En validation ou Programmée à l'envoi, avec la date choisie
+      // Fiche du contenu (une seule fiche par contenu) : elle passe Chez le client ou Programmée à l'envoi, avec la date choisie
       { const fs = el("select","pd-fiche"), L = pdFiches(client, it); [["","Nouvelle fiche (pas d’idée prévue)"]].concat(L.map(f => [f.id, ideaLabel(f) + " · " + fiStatut(f) + (isISO(f.date) ? " · " + fmtD(f.date) : "")])).forEach(([v, l]) => { const o = el("option", null, l); o.value = v; fs.appendChild(o); });
         if (it.fiche === undefined){ const g = pdDevine(it, L); it.fiche = g ? g.id : ""; } fs.value = it.fiche || ""; fs.title = "Fiche du contenu"; fs.setAttribute("aria-label","Fiche du contenu");
         fs.onchange = () => { it.fiche = fs.value; const f = L.find(x => x.id === fs.value); if (f && isISO(f.date) && f.dateFixe && !it.date){ it.date = f.date; draw(); } PD.save(); }; meta.appendChild(fs); }
@@ -3589,10 +3589,13 @@ const ideaInternal = i => !!i.internal;
 const ideaVue = (i, me) => (i.seen || []).includes(me) || !!i.reprise || i.kind === "Fiche";
 const ideaFrom = i => ideaInternal(i) ? (i.by || "L’équipe") : "Client";
 /* ---------- Une seule fiche par contenu (Matis, 01/12/2026) : l'idée est la fiche du contenu, de l'idée à la publication ----------
-   Idée → À tourner → Rush disponible → Datée → En montage → En validation → Programmée → Publiée. Les passages se font tout seuls
+   Idée → À tourner → Rush disponible → Datée → En montage → À valider → Validée → Chez le client → Programmée → Publiée, et À corriger
+   (Gabriel, 20/12/2026 : « En validation » devient « Chez le client »). Les passages se font tout seuls
    (feuille de tournage, tâche de montage, « À poster le », Dépôt, Metricool) ; le statut reste modifiable à la main. */
-const FI_ST = ["Idée","À tourner","Rush disponible","Datée","En montage","En validation","Programmée","Publiée"];
-const fiRank = st => Math.max(0, FI_ST.indexOf(st || "Idée"));
+const FI_ST = ["Idée","À tourner","Rush disponible","Datée","En montage","À valider","Validée","Chez le client","Programmée","Publiée","À corriger"];
+// Avancement (comparaisons, tris) : À corriger revient à l'étape du visuel, juste avant À valider ; l'ordre d'affichage reste FI_ST
+const FI_AV = ["Idée","À tourner","Rush disponible","Datée","En montage","À corriger","À valider","Validée","Chez le client","Programmée","Publiée"];
+const fiRank = st => Math.max(0, FI_AV.indexOf(st === "En validation" ? "Chez le client" : (st || "Idée")));
 const fiStatut = i => i.statut || (i.shoot && !i.koShoot ? "À tourner" : "Idée");
 const FI_FORMATS = ["Réel","Réel sans paroles","Carrousel","Photo","Story","Autre"];
 // Originaux repris dans les fiches (événements Éditorial, « post-* », com de l'agence) et fiches fusionnées : gardés en base, masqués à l'écran
@@ -3601,7 +3604,8 @@ function sansArchives(list){ const a = new Set((S.d.clients || []).filter(x => x
 const MASQUE = { events: d => !d.ficheId, posts: d => !d.ficheId, idees: d => !d.fusionneDans };
 // Vue « À tourner et idées » : les idées encore à faire ; les lignes reprises des calendriers (agenda, com de l'agence) et les dates passées restent dans « Toutes les fiches » et le calendrier
 const fiEnAttente = i => fiRank(fiStatut(i)) <= fiRank("À tourner") && !["agenda","com agence"].includes(i.reprise) && !(isISO(i.date) && i.date < today());
-const fiCls = st => "fi-st s" + fiRank(st);
+const FI_CLS = { "Idée":"s0", "À tourner":"s1", "Rush disponible":"s2", "Datée":"s3", "En montage":"s4", "À valider":"s5", "Validée":"s6", "Chez le client":"s6", "En validation":"s6", "Programmée":"s6", "Publiée":"s7", "À corriger":"s8" };
+const fiCls = st => "fi-st " + (FI_CLS[st || "Idée"] || "s0");
 function editIdee(i){ if (!writable()) return;
   const st0 = fiStatut(i);
   openForm({ key:"idi", title: i.id ? (i.text || i.title ? "Fiche du contenu" : "Modifier l’idée") : "Nouvelle idée interne", intro: i.id ? (i.rushId ? "Rush lié : " + (((S.d.rushes || []).find(r => r.id === i.rushId) || {}).content || "oui") + "." : "") : "Visible par l’équipe seulement, jamais par le client.",

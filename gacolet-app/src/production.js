@@ -370,7 +370,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
         if (id && app.locals.warmThumbs) { try { app.locals.warmThumbs([{ media: [{ url, video }] }]); } catch (e) {} }
         if (mode === "review" && id) { aValider++; await put("_prodrev", "mc" + id, { blog, client: name, at: new Date().toISOString() }); try { require("./metricool").forget(blog); } catch (e) {} }
         if (id) { await put("_purge", url.slice(3).replace(/\W/g, "_"), { file: url.slice(3), blog, post: String(id), date: it.date, at: new Date().toISOString() }); setTimeout(purgeFiles, 30000).unref(); }
-        // Fiche du contenu choisie dans le Dépôt : En validation (validation client) ou Programmée, date de publication fixée (Matis, 01/12/2026)
+        // Fiche du contenu choisie dans le Dépôt : Chez le client (validation client) ou Programmée, date de publication fixée (Matis, 01/12/2026)
         if (id && fiches) { try { const fid = await fiches.deposee(/^[\w.-]{1,120}$/.test(String(it.fiche || "")) ? String(it.fiche) : "", { mode, date: it.date, client: name, name: it.name, mcId: id, by: req.user && req.user.name });
           if (fid) await put("_fsuivi", fid, { fiche: fid, blog, post: String(id), file: url.slice(3), date: it.date, at: new Date().toISOString() }); } catch (e) { console.error("fiche du Dépôt", e); } }
         const did = draftId(it.id); if (did) await db.run("UPDATE docs SET deleted = 1, updated_at = ? WHERE col = '_depot' AND id = ?", [new Date().toISOString(), did]);

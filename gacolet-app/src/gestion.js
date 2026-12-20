@@ -1045,7 +1045,7 @@ module.exports = function (app, { db, wrap, root }) {
 
   // Une seule fiche par contenu (Matis, 01/12/2026) : la date « À poster le » d'une tâche va sur la fiche du contenu (collection idees),
   // plus aucun événement « post-<tâche> » n'est créé dans l'agenda. Les passages d'état (rush, tâche, fiche) sont dans src/fiches.js.
-  const FICHES = require("./fiches")({ app, auth, wrap, db, current, put, stamp, bump: () => bump() });
+  const FICHES = require("./fiches")({ app, auth, wrap, db, current, put, stamp, bump: () => bump(), cle: req => deployKeyOk(req) });
   // Tâche donnée à quelqu'un d'autre (nouvelle, ou changement de « Pour ») : notification à cette personne (Matis, 04/12/2026)
   const pushTache = (id, d, u, before) => {
     const by = (u && u.name) || "", deja = before ? quiTache(before) : [];

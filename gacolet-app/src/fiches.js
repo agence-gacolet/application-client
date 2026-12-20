@@ -1,18 +1,22 @@
 // Une seule fiche par contenu (plan validé par Matis le 01/12/2026).
 // La fiche = un document de la collection « idees » qui change d'état, de l'idée à la publication :
-//   Idée → À tourner → Rush disponible → Datée → En montage → En validation → Programmée → Publiée
+//   Idée → À tourner → Rush disponible → Datée → En montage → À valider → Validée → Chez le client → Programmée → Publiée, et À corriger
+//   (chaîne des contenus validée par Gabriel le 20/12/2026 : À valider, Validée, À corriger ajoutés ; « En validation » devient « Chez le client »)
 // Champs ajoutés aux idées : statut, date (envisagée, ou confirmée si dateFixe), format, rushId.
 // Un rush garde ses champs et pointe vers sa fiche (ideeId). Une tâche de montage aussi (ideeId, en plus de rushId).
 // Les passages d'état se font ici, côté serveur, pour que le site et l'appli Apple suivent les mêmes règles.
-const STATUTS = ["Idée", "À tourner", "Rush disponible", "Datée", "En montage", "En validation", "Programmée", "Publiée"];
-const rank = s => Math.max(0, STATUTS.indexOf(s || "Idée"));
+// Ordre d'affichage (À corriger à la fin) ; l'avancement (rank) place À corriger juste avant À valider : une fiche à corriger
+// revient à l'étape du visuel et de la légende, elle n'est pas plus avancée que « Publiée ».
+const STATUTS = ["Idée", "À tourner", "Rush disponible", "Datée", "En montage", "À valider", "Validée", "Chez le client", "Programmée", "Publiée", "À corriger"];
+const AVANCEMENT = ["Idée", "À tourner", "Rush disponible", "Datée", "En montage", "À corriger", "À valider", "Validée", "Chez le client", "Programmée", "Publiée"];
+const rank = s => Math.max(0, AVANCEMENT.indexOf(s === "En validation" ? "Chez le client" : (s || "Idée")));
 const isoDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
 const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 // Titre d'une tâche sans le verbe (« Monter le réel X » → « Réel X »)
 const sansVerbe = t => { const x = String(t || "").trim().replace(/^(monter|faire|pr[ée]parer|cr[ée]er|r[ée]aliser|tourner|[ée]crire|r[ée]diger|exporter|finir|terminer|finaliser)\s+(le |la |les |l[’']|un |une |des |du )?/i, "").replace(/^[«"]\s*|\s*[»"]$/g, "");
   return x.charAt(0).toUpperCase() + x.slice(1); };
 
-module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bump }) {
+module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bump, cle }) {
   const docsOf = async (col, withDeleted) => (await db.all("SELECT id, data, deleted FROM docs WHERE col = ?" + (withDeleted ? "" : " AND deleted = 0"), [col]))
     .map(r => { try { return Object.assign(JSON.parse(r.data || "{}"), { id: r.id, _del: !!Number(r.deleted) }); } catch (e) { return null; } }).filter(Boolean);
   const clean = d => { const x = Object.assign({}, d); delete x.id; delete x._del; return x; };
@@ -21,7 +25,7 @@ module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bum
   // Statut d'une fiche d'après l'état de son rush
   function depuisRush(st, f) {
     if (st === "Posté") return "Publiée";
-    if (st === "Monté") return f.statut === "Programmée" ? "Programmée" : "En validation";
+    if (st === "Monté") return f.statut === "Programmée" ? "Programmée" : "Chez le client";
     if (st === "En montage") return "En montage";
     return f.dateFixe && isoDay(f.date) ? "Datée" : "Rush disponible";
   }
@@ -92,13 +96,13 @@ module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bum
     } catch (e) { console.error("fiches", col, id, e); }
   }
 
-  // ---------- Dépôt : la fiche choisie passe En validation (validation client) ou Programmée ; le rush lié passe Monté ----------
+  // ---------- Dépôt : la fiche choisie passe Chez le client (validation client) ou Programmée ; le rush lié passe Monté ----------
   async function deposee(fid, { mode, date, client, name, mcId, by }) {
     if (mode === "draft") return fid || "";
     let f = fid ? await current("idees", fid) : null;
     if (!f) { fid = "f-d-" + String(mcId || Date.now().toString(36)).replace(/\W/g, "").slice(0, 40);
       f = nouvelleFiche({ client: client || "", title: String(name || "").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim() || "Publication", statut: "Idée" }, by); }
-    const b = { statut: mode === "publish" ? "Programmée" : "En validation", mcId: String(mcId || f.mcId || "") };
+    const b = { statut: mode === "publish" ? "Programmée" : "Chez le client", mcId: String(mcId || f.mcId || "") };
     if (rank(f.statut) > rank(b.statut)) delete b.statut;
     if (isoDay(date)) { b.date = date; b.dateFixe = true; b.dateFrom = "depot"; }
     await put("idees", fid, Object.assign(clean(f), b, { updatedAt: stamp(), updatedBy: by || "" }));
@@ -171,7 +175,7 @@ module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bum
     const FAIT = ["Publié"], PROG = ["Programmé"], VAL = ["Monté", "Relu"];
     for (const p of posts) {
       if (p.ficheId) continue;
-      const fid = "f-p-" + p.id, st = FAIT.includes(p.status) ? "Publiée" : PROG.includes(p.status) ? "Programmée" : VAL.includes(p.status) ? "En validation" : "Idée";
+      const fid = "f-p-" + p.id, st = FAIT.includes(p.status) ? "Publiée" : PROG.includes(p.status) ? "Programmée" : VAL.includes(p.status) ? "Chez le client" : "Idée";
       ajoute(fid, nouvelleFiche({ client: "Agence Gacolet", title: [p.type || "Publication", p.client].filter(Boolean).join(" : "), text: [p.format, p.carton, p.notes].filter(Boolean).join("\n"), statut: st, date: isoDay(p.date) ? p.date : "",
         dateFixe: st !== "Idée", dateFrom: "com agence", format: p.type || "", postId: p.id, misEnAvant: p.client || "", reprise: "com agence", at: p.updatedAt || T, by: "Clara", seen: [] }, by));
       out.posts.push({ id: p.id, ficheId: fid });
@@ -228,6 +232,30 @@ module.exports = function fiches({ app, auth, wrap, db, current, put, stamp, bum
     for (const [col, champ] of [["rushes", "ideeId"], ["tasks", "ideeId"], ["events", "ficheId"], ["posts", "ficheId"]])
       for (const d of await docsOf(col)) if (d[champ] === fondre) await save(col, d.id, Object.assign(d, { [champ]: String(garder), updatedAt: T, updatedBy: by }));
     bump(); res.json({ ok: true });
+  }));
+
+  // ---------- Statuts du 20/12/2026 : « En validation » devient « Chez le client » (demande de Gabriel) ----------
+  // GET : nombre de fiches par statut. POST { confirme: "oui" } : copie des fiches (docs_avant_statuts_<date>), puis seul le champ statut change.
+  // Accès : Matis connecté, ou la clé de mise en ligne (X-Deploy-Key) du Mac de Matis.
+  const matisOuCle = (req, res, next) => (cle && cle(req)) ? next() : auth(req, res, () => onlyMatis(req, res, next));
+  const parStatut = async () => { const o = { actives: {}, supprimees: {} };
+    for (const r of await db.all("SELECT data, deleted FROM docs WHERE col = 'idees'")) { let d; try { d = JSON.parse(r.data || "{}"); } catch (e) { continue; }
+      const k = Number(r.deleted) ? "supprimees" : "actives", st = d.statut || "(sans statut)"; o[k][st] = (o[k][st] || 0) + 1; }
+    return o; };
+  app.get("/api/g-fiches/statuts", matisOuCle, wrap(async (req, res) => res.json({ ordre: STATUTS, ...(await parStatut()) })));
+  app.post("/api/g-fiches/statuts", matisOuCle, wrap(async (req, res) => {
+    if ((req.body || {}).confirme !== "oui") return res.status(400).json({ error: "Ajoute { confirme: \"oui\" } pour renommer." });
+    const avant = await parStatut(), copie = "docs_avant_statuts_" + stamp().replace(/\D/g, "").slice(0, 14);
+    await db.run("CREATE TABLE " + copie + " AS SELECT * FROM docs WHERE col = 'idees'");
+    const n0 = (await db.one("SELECT COUNT(*) AS n FROM docs WHERE col = 'idees'")).n, n1 = (await db.one("SELECT COUNT(*) AS n FROM " + copie)).n;
+    if (Number(n0) !== Number(n1)) return res.status(500).json({ error: "Copie de sécurité incomplète : rien n'est changé.", copie });
+    const T = stamp(); let n = 0;
+    for (const r of await db.all("SELECT id, data FROM docs WHERE col = 'idees'")) { let d; try { d = JSON.parse(r.data || "{}"); } catch (e) { continue; }
+      if (d.statut !== "En validation") continue;
+      d.statut = "Chez le client";   // rien d'autre ne change ; une fiche supprimée le reste
+      await db.run("UPDATE docs SET data = ?, updated_at = ? WHERE col = 'idees' AND id = ?", [JSON.stringify(d), T, r.id]); n++; }
+    await put("meta", "statuts-fiches-20261220", { at: T, copie, renommees: n });
+    bump(); res.json({ ok: true, copie, renommees: n, avant, apres: await parStatut() });
   }));
 
   return { STATUTS, apres, deposee, metricool, plan };

@@ -105,7 +105,7 @@ button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;backg
   const TOOLS = [
     { name: "qui_suis_je", description: "Le compte Gacolet connecté (nom, accès) et l'équipe (prénoms à utiliser dans « qui »).", inputSchema: { type: "object", properties: {} },
       run: async req => { const r = await api(req, "GET", "/api/g-me"); return { moi: { nom: r.user.name, acces_complet: r.user.role === "owner", pages: r.user.views }, equipe: (r.team || []).map(t => t.name), aujourdhui: today() }; } },
-    { name: "lister", description: "Lit des éléments de l'appli que le compte a le droit de voir. Collections utiles : tasks (tâches), events (agenda), clients, shoots (feuilles de tournage), commercial, campaigns, publications, idees, strategies. Filtre texte facultatif sur tout le contenu.",
+    { name: "lister", description: "Lit des éléments de l'appli que le compte a le droit de voir. Collections utiles : tasks (tâches), events (agenda), clients, shoots (feuilles de tournage), commercial, campaigns, publications, idees (fiches de contenus, champ statut dans cet ordre : Idée, À tourner, Rush disponible, Datée, En montage, À valider, Validée, Chez le client, Programmée, Publiée, puis À corriger), strategies. Filtre texte facultatif sur tout le contenu.",
       inputSchema: { type: "object", properties: { collection: { type: "string", enum: COLS_LIBRES }, recherche: { type: "string", description: "texte à chercher (sans accents ni majuscules requis)" }, qui: { type: "string", description: "prénom (tâches : responsable ; agenda : participant)" }, avec_terminees: { type: "boolean", description: "tâches faites / événements passés compris (défaut : non)" }, limite: { type: "number", description: "défaut 100, max 500" } }, required: ["collection"] },
       run: async (req, a) => {
         const r = await api(req, "GET", "/api/g/changes"), col = a.collection, n = Math.min(Number(a.limite) || 100, 500);
@@ -145,7 +145,7 @@ button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;backg
         const d = { ch: "dm:" + [me, dest].sort().join("|"), who: me, text: texte, at: new Date().toISOString() };
         const w = await api(req, "POST", "/api/g/messages", { data: d }); return { ok: true, id: w.id, a: dest, de: me, caracteres: texte.length };
       } },
-    { name: "modifier", description: "Modifie des champs d'un élément existant (id donné par « lister »). Tâches : who, title, client, date, done (true/false), pole, postDate, note. Agenda : date, time, type, title, client, who (liste), place, note, status.",
+    { name: "modifier", description: "Modifie des champs d'un élément existant (id donné par « lister »). Tâches : who, title, client, date, done (true/false), pole, postDate, note. Agenda : date, time, type, title, client, who (liste), place, note, status. Fiches de contenus (idees) : statut (Idée, À tourner, Rush disponible, Datée, En montage, À valider, Validée, Chez le client, Programmée, Publiée, À corriger ; « En validation » n'existe plus), title, text, format, date.",
       inputSchema: { type: "object", properties: { collection: { type: "string", enum: COLS_LIBRES }, id: { type: "string" }, champs: { type: "object", description: "seulement les champs à changer" } }, required: ["collection", "id", "champs"] },
       run: async (req, a) => {
         const ch = Object.assign({}, a.champs || {}); ["createdAt", "createdBy"].forEach(k => delete ch[k]);
