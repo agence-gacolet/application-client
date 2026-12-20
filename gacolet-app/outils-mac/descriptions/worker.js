@@ -14,14 +14,15 @@ const run = (cmd, args, opt = {}) => new Promise((ok, ko) => execFile(cmd, args,
 let KEY = "";
 async function key() { if (!KEY) KEY = (await run("security", ["find-generic-password", "-s", "gacolet-desc", "-w"])).trim(); return KEY; }
 async function api(method, p, body) {
-  const r = await fetch(BASE + p, { method, headers: { "x-desc-key": await key(), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  // Délai maximum : sans lui, une requête sans réponse figeait toute la boucle (19/12/2026, 30 h de descriptions en attente)
+  const r = await fetch(BASE + p, { method, headers: { "x-desc-key": await key(), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000) });
   const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch (e) {}
   if (!r.ok) throw new Error(method + " " + p + " : " + r.status + " " + (j.error || t.slice(0, 120)));
   return j;
 }
 
 async function download(url, dest) {
-  const r = await fetch(url); if (!r.ok) throw new Error("Fichier introuvable (" + r.status + ").");
+  const r = await fetch(url, { signal: AbortSignal.timeout(15 * 60000) }); if (!r.ok) throw new Error("Fichier introuvable (" + r.status + ").");
   const w = fs.createWriteStream(dest); const rd = r.body.getReader();
   for (;;) { const { done, value } = await rd.read(); if (done) break; if (!w.write(Buffer.from(value))) await new Promise(ok => w.once("drain", ok)); }
   await new Promise(ok => w.end(ok));
@@ -84,7 +85,9 @@ async function handle(it, rules) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+let vu = Date.now();
 async function tick() {
+  vu = Date.now();
   try { const q = await api("GET", "/api/g-prod/queue"); for (const it of q.items || []) await handle(it, q.rules || ""); }
   catch (e) { log("file illisible :", e.message); }
   setTimeout(tick, EVERY);
@@ -129,7 +132,7 @@ async function claudeLibre(text, dir, outils, minutes, cwd) {
 }
 async function envoie(fichier) {
   const ext = path.extname(fichier).slice(1).toLowerCase().replace("jpeg", "jpg"), data = fs.readFileSync(fichier);
-  const r = await fetch(BASE + "/api/g-retours/media/" + ext, { method: "PUT", headers: { "x-desc-key": await key(), "Content-Type": "application/octet-stream" }, body: data });
+  const r = await fetch(BASE + "/api/g-retours/media/" + ext, { method: "PUT", headers: { "x-desc-key": await key(), "Content-Type": "application/octet-stream" }, body: data, signal: AbortSignal.timeout(5 * 60000) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Envoi du fichier refusé : " + (j.error || r.status)); return j.url;
 }
 function contexte(it, rules) {
@@ -250,4 +253,6 @@ async function reponsesTick() {
   finally { setTimeout(reponsesTick, 10000); }
 }
 
+// Garde-fou : si la boucle des descriptions n'a pas tourné depuis 45 min, le programme s'arrête et launchd le relance (KeepAlive).
+setInterval(() => { if (Date.now() - vu > 45 * 60000) { log("boucle figée depuis 45 min : redémarrage"); process.exit(1); } }, 60000);
 log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000); setTimeout(reponsesTick, 3000);
