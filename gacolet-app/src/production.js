@@ -113,14 +113,20 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
   // avec l'abonnement Claude (rien à payer en plus), puis renvoie les trois propositions.
   const RULES = "Règles : français, au ton du client, deux émojis au plus, pas de tiret long, pas de formule toute faite ni de marque d'écriture automatique, pas de superlatif non sourcé, pas de prénom de l'équipe de l'agence, aucun chiffre sans source. Disposition habituelle de l'agence, à respecter exactement, blocs séparés par une ligne vide : 1) une accroche d'une ligne, sans émoji ; ligne vide ; 2) un paragraphe de 2 à 4 phrases qui reprend ce que dit la vidéo (tutoiement si le client tutoie) ; ligne vide ; 3) une ligne d'invitation à agir signée par le client (ex. « Maître nageur à Lunel, je réponds à tes questions : écris-moi en message privé. »), avec au plus un émoji, à la fin de la ligne ; ligne vide ; 4) une ligne de 4 à 6 mots-dièse écrits avec une majuscule à chaque mot (#StageDeNatation), le premier au nom du client (ex. #HugoMaitreNageur), sans accents. Trois descriptions aux angles différents. N'écris pas le téléphone, l'adresse ni le courriel du client : l'appli les ajoute elle-même avant les mots-dièse. Si tu dois en citer un dans le texte, prends uniquement celui des coordonnées du Tableau clients données plus bas, jamais un numéro ou un courriel entendu dans la vidéo ou lu ailleurs ; s'il manque, n'en écris pas.";
   // Coordonnées du client (fiche du Tableau clients) ajoutées à chaque description du Dépôt, juste avant la ligne de mots-dièse (demande de Matis du 23/11/2026)
-  const contactBlock = f => [f.tel && "Téléphone : " + String(f.tel).trim(), f.address && "Adresse : " + String(f.address).trim(), f.email && "Courriel : " + String(f.email).trim()].filter(Boolean).join("\n");
+  // Réglage par client (fiche > Descriptions, Matis, 21/12/2026) : descNoTel, descNoAddress, descNoEmail retirent ces coordonnées des descriptions
+  const contactBlock = f => [f.tel && !f.descNoTel && "Téléphone : " + String(f.tel).trim(), f.address && !f.descNoAddress && "Adresse : " + String(f.address).trim(), f.email && !f.descNoEmail && "Courriel : " + String(f.email).trim()].filter(Boolean).join("\n");
+  // Retire d'une description déjà écrite les lignes de coordonnées que le client ne veut plus (effet immédiat, même sur les descriptions prêtes)
+  const sansExclus = (t, f) => { f = f || {}; t = String(t || ""); const no = [f.descNoTel && "Téléphone", f.descNoAddress && "Adresse", f.descNoEmail && "Courriel"].filter(Boolean); if (!no.length) return t;
+    return t.replace(new RegExp("\\n?(" + no.join("|") + ") : [^\\n]*", "g"), "").replace(/\n{3,}/g, "\n\n").trim(); };
+  const consignes = f => [f.descTone ? "Ton et consignes du client pour ses descriptions (à suivre en priorité) : " + String(f.descTone).trim() : "",
+    [f.descNoTel && "téléphone", f.descNoAddress && "adresse", f.descNoEmail && "courriel"].filter(Boolean).length ? "N'écris jamais ces coordonnées du client, nulle part dans le texte : " + [f.descNoTel && "téléphone", f.descNoAddress && "adresse", f.descNoEmail && "courriel"].filter(Boolean).join(", ") + "." : ""].filter(Boolean).join("\n");
   // Numéro ou courriel écrit par Claude dans le texte (vidéo, stratégie) : remplacé par celui du Tableau clients (Matis, 07/12/2026)
   const telRe = /(?:\+33\s?|0)[1-9](?:[\s.-]?\d{2}){4}/g, mailRe = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, chiffres = x => String(x || "").replace(/\D/g, "").replace(/^33/, "0");
   const fiabilise = (t, f) => { t = String(t);
     if (f.tel) t = t.replace(telRe, m => chiffres(m) === chiffres(f.tel) ? m : String(f.tel).trim());
     if (f.email) t = t.replace(mailRe, m => m.toLowerCase() === String(f.email).trim().toLowerCase() ? m : String(f.email).trim());
     return t; };
-  const withContacts = (props, f) => { f = f || {}; props = props.map(t => fiabilise(t, f)); const blk = contactBlock(f); if (!blk) return props;
+  const withContacts = (props, f) => { f = f || {}; props = props.map(t => sansExclus(fiabilise(t, f), f)); const blk = contactBlock(f); if (!blk) return props;
     return props.map(t => { t = String(t).replace(/\n*(Téléphone|Adresse|Courriel) : [^\n]*/g, "").trim(); const lines = t.split("\n"); const last = lines[lines.length - 1] || "";
       return /^\s*#/.test(last) ? lines.slice(0, -1).join("\n").trim() + "\n\n" + blk + "\n\n" + last.trim() : t + "\n\n" + blk; }); };
   app.get("/api/g-prod/describe/:id", auth, wrap(async (req, res) => { const q = await current("_descq", String(req.params.id)); if (!q) return res.status(404).json({ error: "Demande introuvable." }); res.json({ status: q.status, propositions: q.propositions || [], transcript: q.transcript || "", error: q.error || "" }); }));
@@ -129,7 +135,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     if (req.get("x-desc-key")) workerSeen = Date.now();
     // Demande prise par un Mac mais sans réponse depuis 10 minutes : de nouveau disponible
     const list = (await docsOf("_descq")).filter(q => q.status === "wait" || (q.status === "run" && Date.now() - Date.parse(q.runAt || 0) > 600000)).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(0, 10);
-    const out = []; for (const q of list) { const { fiche, strat } = await clientContext(q.client); out.push({ id: q.id, client: q.client, kind: q.kind, subject: q.subject || "", media: q.url ? base + q.url : "", file: q.file || "", fiche: { formula: fiche.formula || "", networks: fiche.networks || "", remember: fiche.remember || "", tel: fiche.tel || "", email: fiche.email || "", address: fiche.address || "", site: fiche.site || "" }, strategie: strat.slice(0, 6000) }); }
+    const out = []; for (const q of list) { const { fiche, strat } = await clientContext(q.client); out.push({ id: q.id, client: q.client, kind: q.kind, subject: q.subject || "", media: q.url ? base + q.url : "", file: q.file || "", fiche: { formula: fiche.formula || "", networks: fiche.networks || "", remember: fiche.remember || "", tel: fiche.descNoTel ? "" : fiche.tel || "", email: fiche.descNoEmail ? "" : fiche.email || "", address: fiche.descNoAddress ? "" : fiche.address || "", site: fiche.site || "", consignes: consignes(fiche) }, strategie: strat.slice(0, 6000) }); }
     res.json({ rules: RULES, items: out });
   }));
   let workerSeen = 0;
@@ -159,7 +165,7 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
     const system = "Tu écris les descriptions des publications Instagram et Facebook de l'Agence Gacolet pour ses clients (entreprises locales du Gard). "
       + "Règles : français, au ton du client, deux émojis au plus, pas de tiret long, pas de formule toute faite ni de marque d'écriture automatique, pas de superlatif non sourcé, pas de prénom de l'équipe de l'agence, "
       + "aucun chiffre sans source. Disposition habituelle de l'agence, à respecter exactement, blocs séparés par une ligne vide : 1) une accroche d'une ligne, sans émoji ; ligne vide ; 2) un paragraphe de 2 à 4 phrases qui reprend ce que dit la vidéo (tutoiement si le client tutoie) ; ligne vide ; 3) une ligne d'invitation à agir signée par le client (ex. « Maître nageur à Lunel, je réponds à tes questions : écris-moi en message privé. »), avec au plus un émoji, à la fin de la ligne ; ligne vide ; 4) une ligne de 4 à 6 mots-dièse écrits avec une majuscule à chaque mot (#StageDeNatation), le premier au nom du client (ex. #HugoMaitreNageur), sans accents.";
-    const ctx = "Client : " + name + "\nFormule : " + (fiche.formula || "") + "\nRéseaux : " + (fiche.networks || "") + "\nÀ retenir : " + (fiche.remember || "") + "\nCoordonnées (Tableau clients) : " + ([fiche.tel, fiche.email, fiche.address, fiche.site].filter(Boolean).join(" · ") || "aucune") + "\n\nStratégie (extrait) :\n" + (strat || "pas de fiche stratégie");
+    const ctx = "Client : " + name + "\nFormule : " + (fiche.formula || "") + "\nRéseaux : " + (fiche.networks || "") + "\nÀ retenir : " + (fiche.remember || "") + "\n" + consignes(fiche) + "\nCoordonnées (Tableau clients) : " + ([!fiche.descNoTel && fiche.tel, !fiche.descNoEmail && fiche.email, !fiche.descNoAddress && fiche.address, fiche.site].filter(Boolean).join(" · ") || "aucune") + "\n\nStratégie (extrait) :\n" + (strat || "pas de fiche stratégie");
     const client = new Anthropic();
     const r = await client.beta.messages.create({
       model: "claude-opus-5-5", max_tokens: 4000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
@@ -176,10 +182,12 @@ module.exports = function production({ app, auth, wrap, db, current, put, fiches
   const DKEYS = ["client","name","kind","url","date","time","reco","text","props","transcript","wait","asked","err","pct","up","upAt","upDev","type","nets","fini","by","at","fiche"];
   const draftId = id => /^d[a-z0-9]{6,30}$/.test(String(id)) ? String(id) : "";
   app.get("/api/g-prod/drafts", auth, wrap(async (req, res) => {
-    const list = await docsOf("_depot");
+    const list = await docsOf("_depot"), fiches = new Map((await docsOf("clients")).map(c => [norm(c.name), c]));
     for (const d of list) if (d.wait) { const q = await current("_descq", d.wait); if (!q) continue;
       if (q.status === "done") { Object.assign(d, { props: q.propositions || [], transcript: q.transcript || "", wait: "" }); if (!d.text && d.props[0]) d.text = d.props[0]; const x = Object.assign({}, d); delete x.id; await put("_depot", d.id, x); }
       else if (q.status === "error") { Object.assign(d, { wait: "", err: q.error || "Claude n’a pas pu écrire les descriptions." }); const x = Object.assign({}, d); delete x.id; await put("_depot", d.id, x); } }
+    // Coordonnées retirées par le réglage du client : appliqué à l'affichage, y compris aux descriptions déjà prêtes
+    for (const d of list) { const f = fiches.get(norm(d.client)); if (!f) continue; if (Array.isArray(d.props)) d.props = d.props.map(t => sansExclus(t, f)); if (d.text) d.text = sansExclus(d.text, f); }
     res.json({ items: list.sort((a, b) => String(a.at).localeCompare(String(b.at))) });
   }));
   app.put("/api/g-prod/drafts/:id", auth, wrap(async (req, res) => {

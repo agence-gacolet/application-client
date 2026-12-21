@@ -41,7 +41,7 @@ function prompt(it, rules, transcript, image) {
     rules,
     "",
     "Client : " + it.client,
-    "Formule : " + (it.fiche.formula || ""), "Réseaux : " + (it.fiche.networks || ""), "À retenir : " + (it.fiche.remember || ""), coord(it.fiche),
+    "Formule : " + (it.fiche.formula || ""), "Réseaux : " + (it.fiche.networks || ""), "À retenir : " + (it.fiche.remember || ""), it.fiche.consignes || "", coord(it.fiche),
     "", "Stratégie (extrait) :", it.strategie || "pas de fiche stratégie", "",
     "Production à publier : " + it.kind + ".",
     it.subject ? "De quoi elle parle, d'après l'équipe : " + it.subject : "",
