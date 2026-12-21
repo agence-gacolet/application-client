@@ -2128,7 +2128,7 @@ module.exports = function (app, { db, wrap, root }) {
     txt = txt.split("\n").filter(l => l && !/^DEPLOY_KEY=/.test(l)).join("\n") + "\nDEPLOY_KEY='" + k + "'\n";
     fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); process.env.DEPLOY_KEY = k; res.json({ ok: true });
   }));
-  app.get("/api/g-deploy", deployAuth, wrap(async (req, res) => { const h = await run("git", ["rev-parse", "--short", "HEAD"]); res.json({ version: h.out.trim(), started: STARTED }); }));
+  app.get("/api/g-deploy", deployAuth, wrap(async (req, res) => { const h = await run("git", ["rev-parse", "--short", "HEAD"]); res.json({ version: h.out.trim(), started: STARTED, mac: (process.env.DEPLOY_KEY || "").length >= 32 }); }));
   app.post("/api/g-deploy", deployAuth, wrap(async (req, res) => {
     const before = (await run("git", ["rev-parse", "HEAD"])).out.trim(), log = [];
     const pull = await run("git", ["pull", "--ff-only"]); log.push("$ git pull\n" + pull.out);

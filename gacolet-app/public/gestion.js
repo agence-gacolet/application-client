@@ -5046,7 +5046,14 @@ function pmMaj(w){
   const a = el("div","pm-actions"); const b = btn("Mettre à jour depuis GitHub","lemon", async () => { b.disabled = true; out.hidden = false; out.textContent = "Mise à jour…";
     try { const r = await GC.api("POST","/api/g-deploy"); out.textContent = (r.changed.length ? "Version " + r.from + " → " + r.to + "\n" + r.changed.join("\n") : "Déjà à jour.") + (r.auto ? "\n\nLe serveur a changé : il redémarre tout seul, c’est fait en quelques secondes." : r.restart ? "\n\nLe serveur a changé : clique sur « Redémarrer » dans le Manager Infomaniak pour finir." : ""); toast(r.changed.length ? "Appli mise à jour." : "Déjà à jour."); }
     catch(e){ out.textContent = e.message; } b.disabled = false; });
-  a.appendChild(b); c.append(a, out); w.appendChild(c);
+  a.appendChild(b); c.append(a, out);
+  /* Clé du Mac de Matis : une fois posée, Claude met le serveur à jour tout seul, sans ce bouton */
+  const m = el("p","note","Mise en ligne automatique depuis le Mac : vérification…"); c.appendChild(m);
+  const f = el("div","form"), l = el("label", null, "Clé de mise en ligne du Mac"), i = el("input"); i.type = "password"; i.autocomplete = "off"; l.appendChild(i); f.appendChild(l);
+  const a2 = el("div","pm-actions"), b2 = btn("Relier ce Mac","", async () => { if (!i.value.trim()) return toast("Colle d’abord la clé."); b2.disabled = true; try { await GC.api("PUT","/api/g-keys/deploy", { key: i.value.trim() }); i.value = ""; m.textContent = "Mise en ligne automatique depuis le Mac : reliée. Plus besoin de ce bouton."; toast("Mac relié."); } catch(e){ toast(e.message); } b2.disabled = false; });
+  a2.appendChild(b2); c.append(f, a2);
+  GC.api("GET","/api/g-deploy").then(r => { m.textContent = r && r.mac ? "Mise en ligne automatique depuis le Mac : reliée. Tu peux remplacer la clé ci-dessous." : "Mise en ligne automatique depuis le Mac : pas encore reliée. Colle la clé ici une fois, ensuite Claude met le serveur à jour sans toi."; }).catch(() => {});
+  w.appendChild(c);
 }
 /* Liaisons : la clé Metricool se colle ici, le serveur la garde et ne la renvoie jamais */
 function pmLiaisons(w){
