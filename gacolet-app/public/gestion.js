@@ -5002,6 +5002,35 @@ function pmPlaces(w){
   const a = el("div","pm-actions"), b = btn("Enregistrer la clé", S.gpl === "on" ? "" : "lemon", async () => { if (!i.value.trim()) return toast("Colle d’abord la clé."); b.disabled = true; try { await GC.api("PUT","/api/g-keys/places", { key: i.value.trim() }); i.value = ""; S.gpl = "on"; toast("Google Maps relié."); render(); } catch(e){ toast(e.message); b.disabled = false; } });
   a.appendChild(b); c.appendChild(a);
 }
+/* Notifications de l'appli Apple (Matis, 23/12/2026) : fichier .p8 créé sur developer.apple.com > Keys */
+function pmApns(w){
+  const c = pmCard("Notifications iPhone et Mac", "Clé Apple qui permet d’envoyer les notifications de l’appli (messages, publications à valider). Fichier .p8 créé une seule fois dans le compte développeur Apple, rubrique Keys.");
+  w.appendChild(c);
+  if (S.keys == null){ S.keys = {}; GC.api("GET","/api/g-keys").then(r => { S.keys = r; render(); }).catch(() => {}); }
+  c.appendChild(el("p","note", S.keys.apns ? "Relié : les notifications partent vers les iPhone et les Mac." : "Pas encore relié : aucune notification ne part vers l’appli."));
+  const f = el("div","form"), l1 = el("label", null, "Fichier .p8"), i1 = el("input"); i1.type = "file"; i1.accept = ".p8"; l1.appendChild(i1);
+  const l2 = el("label", null, "Identifiant de la clé (Key ID)"), i2 = el("input"); i2.autocomplete = "off"; i2.placeholder = "10 caractères";
+  i1.onchange = () => { const m = (i1.files[0] && i1.files[0].name.match(/AuthKey_([A-Z0-9]{10})\.p8/)); if (m && !i2.value) i2.value = m[1]; };
+  l2.appendChild(i2); f.append(l1, l2); c.appendChild(f);
+  const a = el("div","pm-actions"), b = btn("Enregistrer la clé", S.keys.apns ? "" : "lemon", async () => {
+    if (!i1.files[0]) return toast("Choisis d’abord le fichier .p8."); b.disabled = true;
+    try { const key = await i1.files[0].text(); const r = await GC.api("PUT","/api/g-keys/apns", { key, keyId: i2.value.trim() }); S.keys.apns = true; toast(r.pret ? "Notifications reliées." : "Clé enregistrée."); render(); } catch(e){ toast(e.message); b.disabled = false; } });
+  a.appendChild(b); c.appendChild(a);
+}
+/* Boîte d'envoi des courriels (mot de passe oublié) */
+function pmSmtp(w){
+  const c = pmCard("Envoi des courriels", "Boîte qui envoie le code « Mot de passe oublié ». Avec une adresse Google de l’agence : serveur smtp.gmail.com, port 465, et un mot de passe d’application créé dans le compte Google (Sécurité > Mots de passe des applications).");
+  w.appendChild(c);
+  if (S.keys == null){ S.keys = {}; GC.api("GET","/api/g-keys").then(r => { S.keys = r; render(); }).catch(() => {}); }
+  c.appendChild(el("p","note", S.keys.smtp ? "Relié : les courriels partent de " + S.keys.smtp + "." : "Pas encore relié : le code « Mot de passe oublié » ne part pas."));
+  const f = el("div","form"), champ = (t, v, type, ph) => { const l = el("label", null, t), i = el("input"); i.type = type || "text"; i.value = v || ""; i.autocomplete = "off"; if (ph) i.placeholder = ph; l.appendChild(i); f.appendChild(l); return i; };
+  const h = champ("Serveur d’envoi", "smtp.gmail.com"), p = champ("Port", "465"), u = champ("Adresse de la boîte", "", "email", "ne-pas-repondre@agencegacolet.fr"), m = champ("Mot de passe", "", "password"), fr = champ("Nom affiché (facultatif)", "Agence Gacolet <ne-pas-repondre@agencegacolet.fr>");
+  c.appendChild(f);
+  const a = el("div","pm-actions"), b = btn("Vérifier et enregistrer", S.keys.smtp ? "" : "lemon", async () => {
+    if (!u.value.trim() || !m.value) return toast("Indique l’adresse et le mot de passe."); b.disabled = true;
+    try { await GC.api("PUT","/api/g-keys/smtp", { host: h.value.trim(), port: Number(p.value), user: u.value.trim(), pass: m.value, from: fr.value.trim() }); m.value = ""; S.keys.smtp = fr.value.trim() || u.value.trim(); toast("Envoi des courriels relié."); render(); } catch(e){ toast(e.message); b.disabled = false; } });
+  a.appendChild(b); c.appendChild(a);
+}
 /* Tableaux de suivi Meta : un script Google du compte de l'agence les envoie à l'appli toutes les 10 minutes */
 function pmGsheets(w){
   const c = pmCard("Tableaux de suivi Meta (Google Sheets)", "Un petit script Google, installé une fois sur le compte de l’agence, envoie toutes les 10 minutes les tableaux de suivi à l’appli (contacts, statuts, récap dans Campagnes). Rien n’est modifié dans les tableaux.");
@@ -5064,7 +5093,7 @@ function pmLiaisons(w){
   const a = el("div","pm-actions"); const b = btn("Enregistrer la clé","lemon", async () => { const v = inp.value.trim(); if (!v) return toast("Colle d’abord la clé.");
     b.disabled = true; try { await GC.api("PUT","/api/g-keys/metricool",{ token: v }); inp.value = ""; toast("Metricool relié."); S.pubs = {}; pubAt = {}; render(); } catch(x){ toast(x.message || "Enregistrement impossible."); b.disabled = false; } });
   a.appendChild(b); c.appendChild(a); w.appendChild(c);
-  pmMetaAds(w); pmGsheets(w); pmPlaces(w); pmClaude(w);
+  pmMetaAds(w); pmGsheets(w); pmPlaces(w); pmClaude(w); pmApns(w); pmSmtp(w);
   pmMaj(w);
 }
 

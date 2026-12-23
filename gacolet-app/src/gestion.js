@@ -1968,7 +1968,35 @@ module.exports = function (app, { db, wrap, root }) {
     const data = { ok: true, at: Date.now(), days }; comCache = { at: Date.now(), data }; res.json(data);
   }));
   // Liaisons : clé API Metricool collée par un propriétaire dans Paramètres, gardée dans le fichier .env du serveur (jamais renvoyée au navigateur)
-  app.get("/api/g-keys", auth, ownerOnly, (req, res) => res.json({ metricool: !!process.env.METRICOOL_USER_TOKEN, places: !!process.env.GOOGLE_PLACES_KEY }));
+  app.get("/api/g-keys", auth, ownerOnly, (req, res) => res.json({ metricool: !!process.env.METRICOOL_USER_TOKEN, places: !!process.env.GOOGLE_PLACES_KEY,
+    apns: !!(process.env.APNS_KEY && process.env.APNS_KEY_ID), smtp: smtpPret() ? (process.env.SMTP_FROM || process.env.SMTP_USER) : "" }));
+  // Variables du serveur écrites dans .env (Matis, 23/12/2026 : clé Apple des notifications et boîte d'envoi des courriels, saisies depuis Paramètres > Liaisons)
+  function ecrireEnv(vals) {
+    const ENV = path.join(root, ".env"); let txt = ""; try { txt = fs.readFileSync(ENV, "utf8"); } catch (e) {}
+    const noms = Object.keys(vals), q = v => "'" + String(v).replace(/'/g, "") + "'";
+    txt = txt.split("\n").filter(l => l && !noms.some(n => l.startsWith(n + "="))).join("\n") + "\n" + noms.map(n => n + "=" + q(vals[n])).join("\n") + "\n";
+    fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); noms.forEach(n => { process.env[n] = String(vals[n]); });
+  }
+  // Notifications de l'appli Apple : contenu du fichier .p8 et identifiant de la clé (10 caractères), équipe XZWBQJVKSF
+  app.put("/api/g-keys/apns", auth, ownerOnly, wrap(async (req, res) => {
+    const b = req.body || {}, key = String(b.key || "").replace(/\r/g, "").trim(), kid = String(b.keyId || "").trim().toUpperCase();
+    if (!/^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----$/.test(key)) return res.status(400).json({ error: "Ce n’est pas le contenu d’un fichier .p8 (il commence par « -----BEGIN PRIVATE KEY----- »)." });
+    if (!/^[A-Z0-9]{10}$/.test(kid)) return res.status(400).json({ error: "L’identifiant de la clé fait 10 caractères (lettres et chiffres)." });
+    try { crypto.createPrivateKey(key); } catch (e) { return res.status(400).json({ error: "Clé illisible : vérifie que tout le fichier .p8 est collé." }); }
+    ecrireEnv({ APNS_KEY: key.replace(/\n/g, "\\n"), APNS_KEY_ID: kid, APNS_TEAM_ID: process.env.APNS_TEAM_ID || "XZWBQJVKSF" });
+    PUSH.apnsOubli(); res.json({ ok: true, pret: PUSH.apnsPret() });
+  }));
+  // Courriels (mot de passe oublié) : boîte d'envoi, vérifiée avant d'être enregistrée
+  app.put("/api/g-keys/smtp", auth, ownerOnly, wrap(async (req, res) => {
+    const b = req.body || {}, host = String(b.host || "").trim(), port = Number(b.port || 465), user = String(b.user || "").trim(), pass = String(b.pass || ""), from = String(b.from || "").trim() || user;
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return res.status(400).json({ error: "Serveur d’envoi non valide (exemple : smtp.gmail.com)." });
+    if (![465, 587].includes(port)) return res.status(400).json({ error: "Port 465 ou 587." });
+    if (!/^\S+@\S+\.\S+$/.test(user) || !pass) return res.status(400).json({ error: "Indique l’adresse et le mot de passe de la boîte." });
+    try { await require("nodemailer").createTransport({ host, port, secure: port === 465, auth: { user, pass } }).verify(); }
+    catch (e) { return res.status(400).json({ error: "La boîte refuse la connexion : " + String(e.message || e).slice(0, 160) }); }
+    ecrireEnv({ SMTP_HOST: host, SMTP_PORT: port, SMTP_USER: user, SMTP_PASS: pass, SMTP_FROM: from });
+    res.json({ ok: true });
+  }));
   app.get("/api/g-places", auth, (req, res) => res.json({ ok: !!process.env.GOOGLE_PLACES_KEY }));
   app.put("/api/g-keys/places", auth, ownerOnly, wrap(async (req, res) => {
     const k = String((req.body || {}).key || "").trim(); if (!/^AIza[\w-]{30,45}$/.test(k)) return res.status(400).json({ error: "Une clé Google commence par « AIza »." });

@@ -122,5 +122,5 @@ module.exports = function (db) {
       return n;
     } catch (e) { console.error("Push", e.message); return 0; }
   }
-  return { init, save, remove, removeApns, send, apnsPret: () => !!apnsJwt(), key: async () => { await init(); return KEYS.pub; }, _encrypt: encrypt, _vapid: vapidHeader };
+  return { init, save, remove, removeApns, send, apnsPret: () => !!apnsJwt(), apnsOubli: () => { APNS.jwt = ""; APNS.at = 0; }, key: async () => { await init(); return KEYS.pub; }, _encrypt: encrypt, _vapid: vapidHeader };
 };
