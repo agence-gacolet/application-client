@@ -1977,8 +1977,10 @@ module.exports = function (app, { db, wrap, root }) {
     txt = txt.split("\n").filter(l => l && !noms.some(n => l.startsWith(n + "="))).join("\n") + "\n" + noms.map(n => n + "=" + q(vals[n])).join("\n") + "\n";
     fs.writeFileSync(ENV, txt.replace(/^\n+/, ""), { mode: 0o600 }); noms.forEach(n => { process.env[n] = String(vals[n]); });
   }
+  // Depuis le Mac de Matis (clé de mise en ligne) ou un compte à accès complet
+  const cleOuProprio = (req, res, next) => deployKeyOk(req) ? next() : auth(req, res, () => ownerOnly(req, res, next));
   // Notifications de l'appli Apple : contenu du fichier .p8 et identifiant de la clé (10 caractères), équipe XZWBQJVKSF
-  app.put("/api/g-keys/apns", auth, ownerOnly, wrap(async (req, res) => {
+  app.put("/api/g-keys/apns", cleOuProprio, wrap(async (req, res) => {
     const b = req.body || {}, key = String(b.key || "").replace(/\r/g, "").trim(), kid = String(b.keyId || "").trim().toUpperCase();
     if (!/^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----$/.test(key)) return res.status(400).json({ error: "Ce n’est pas le contenu d’un fichier .p8 (il commence par « -----BEGIN PRIVATE KEY----- »)." });
     if (!/^[A-Z0-9]{10}$/.test(kid)) return res.status(400).json({ error: "L’identifiant de la clé fait 10 caractères (lettres et chiffres)." });
@@ -1987,7 +1989,7 @@ module.exports = function (app, { db, wrap, root }) {
     PUSH.apnsOubli(); res.json({ ok: true, pret: PUSH.apnsPret() });
   }));
   // Courriels (mot de passe oublié) : boîte d'envoi, vérifiée avant d'être enregistrée
-  app.put("/api/g-keys/smtp", auth, ownerOnly, wrap(async (req, res) => {
+  app.put("/api/g-keys/smtp", cleOuProprio, wrap(async (req, res) => {
     const b = req.body || {}, host = String(b.host || "").trim(), port = Number(b.port || 465), user = String(b.user || "").trim(), pass = String(b.pass || ""), from = String(b.from || "").trim() || user;
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return res.status(400).json({ error: "Serveur d’envoi non valide (exemple : smtp.gmail.com)." });
     if (![465, 587].includes(port)) return res.status(400).json({ error: "Port 465 ou 587." });
