@@ -71,7 +71,7 @@ module.exports = function retoursAuto({ app, auth, wrap, db, current, put, upDir
   app.put("/api/g-retours/media/:ext", macAuth, (req, res) => {
     const ext = String(req.params.ext || "").toLowerCase(); if (!upDir || !/^(png|jpg|jpeg|mp4|mov|pdf)$/.test(ext)) return res.status(400).json({ error: "Type refusé." });
     const fn = crypto.randomBytes(16).toString("hex") + "." + ext, dest = path.join(upDir, fn), tmp = dest + ".part", w = fs.createWriteStream(tmp);
-    req.pipe(w); w.on("finish", () => { fs.renameSync(tmp, dest); res.json({ ok: true, url: "/f/" + fn, size: fs.statSync(dest).size }); });
+    req.pipe(w); w.on("finish", () => { fs.renameSync(tmp, dest); if (global.gcFaststart) global.gcFaststart(fn); res.json({ ok: true, url: "/f/" + fn, size: fs.statSync(dest).size }); });
     w.on("error", e => res.status(500).json({ error: e.message }));
   });
   app.post("/api/g-retours/:id/resultat", macAuth, wrap(async (req, res) => {

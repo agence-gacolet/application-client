@@ -1284,10 +1284,33 @@ module.exports = function (app, { db, wrap, root }) {
     const t = setTimeout(() => p.kill("SIGKILL"), 60000);
     p.on("close", code => { clearTimeout(t); try { if (code === 0 && fs.statSync(out).size > 0) { fs.unlinkSync(path.join(DIR, f.filename)); return ok({ filename: name, mimetype: "audio/mp4", size: fs.statSync(out).size, originalname: String(f.originalname || "vocal").replace(/\.[a-z0-9]+$/i, ".m4a") }); } } catch (e) {} try { fs.unlinkSync(out); } catch (e) {} ok(f); });
     p.on("error", () => { clearTimeout(t); ok(f); }); }); }
+  // Vidéos (Matis, 28/12/2026 : « les vidéos chargent encore trop longtemps ») : si l'index (moov) est à la fin du fichier,
+  // l'iPhone doit presque tout télécharger avant de lire. On le remet au début, sans réencoder (même nom, même adresse).
+  function moovApres(file) {
+    let fd; try { fd = fs.openSync(file, "r"); const taille = fs.fstatSync(fd).size, h = Buffer.alloc(16); let pos = 0;
+      while (pos + 8 <= taille) { fs.readSync(fd, h, 0, 16, pos); let n = h.readUInt32BE(0); const type = h.toString("latin1", 4, 8);
+        if (n === 1) n = Number(h.readBigUInt64BE(8)); else if (n === 0) n = taille - pos;
+        if (type === "moov") return false; if (type === "mdat") return true; if (n < 8) return false; pos += n; }
+      return false; } catch (e) { return false; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch (e) {} } }
+  const FILE_FS = []; let FS_EN_COURS = false;
+  function faststart(name) { if (!FFMPEG || !/\.(mp4|mov|m4v)$/i.test(name)) return; FILE_FS.push(name); suiteFs(); }
+  function suiteFs() {
+    if (FS_EN_COURS || !FILE_FS.length) return; const name = FILE_FS.shift(), src = path.join(DIR, name);
+    if (!fs.existsSync(src) || !moovApres(src)) return suiteFs();
+    FS_EN_COURS = true; const tmp = path.join(DIR, "fs-" + name);
+    const p = require("child_process").spawn(FFMPEG, ["-v", "error", "-y", "-i", src, "-map", "0", "-c", "copy", "-movflags", "+faststart", tmp]);
+    const t = setTimeout(() => p.kill("SIGKILL"), 10 * 60000);
+    const fin = ok => { clearTimeout(t); try { if (ok && fs.statSync(tmp).size > 0) fs.renameSync(tmp, src); else fs.unlinkSync(tmp); } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) {} } FS_EN_COURS = false; setTimeout(suiteFs, 200); };
+    p.on("close", code => fin(code === 0)); p.on("error", () => fin(false));
+  }
+  // Vidéos déjà en ligne : rangées une fois au démarrage, l'une après l'autre
+  setTimeout(() => { try { fs.readdirSync(DIR).filter(n => /^[a-f0-9]{32}\.(mp4|mov|m4v)$/i.test(n)).forEach(faststart); } catch (e) {} }, 30000).unref();
+  global.gcFaststart = faststart;
   app.post("/api/g-upload", auth, up.single("file"), wrap(async (req, res) => {
     let f = req.file;
     if (!f) return res.status(400).json({ error: "Aucun fichier reçu." });
     f = await toM4a(f);
+    faststart(f.filename);
     res.json({ id: f.filename, url: "/f/" + f.filename, contentType: f.mimetype, sizeBytes: f.size });
   }));
   // Envoi en morceaux (8 Mo) : chaque morceau est ajouté au fichier en cours ; un envoi coupé reprend là où il s'était arrêté
@@ -1307,7 +1330,7 @@ module.exports = function (app, { db, wrap, root }) {
     fs.appendFileSync(f, req.body); size = off + req.body.length;
     if (size < total) return res.json({ size });
     if (size > total) { fs.unlinkSync(f); return res.status(400).json({ error: "Taille incorrecte, recommence l’envoi." }); }
-    const name = id + (ext && ext !== "." ? ext : ""); fs.renameSync(f, path.join(DIR, name));
+    const name = id + (ext && ext !== "." ? ext : ""); fs.renameSync(f, path.join(DIR, name)); faststart(name);
     res.json({ size, id: name, url: "/f/" + name, contentType: type, sizeBytes: size });
   });
   // Envoi en parallèle (4 morceaux à la fois) : chaque morceau est écrit à sa place dans le fichier, la liste des morceaux reçus est tenue à côté (.got)
@@ -1335,7 +1358,7 @@ module.exports = function (app, { db, wrap, root }) {
     // Tout est là : on vérifie que les morceaux se suivent sans trou avant de rendre le fichier
     let at = 0; for (const o of Object.keys(g.parts).map(Number).sort((x, y) => x - y)) { if (o !== at) return res.status(409).json({ error: "Morceau manquant.", got }); at += g.parts[o]; }
     if (at !== total) return res.status(409).json({ error: "Morceau manquant.", got });
-    const name = id + (ext && ext !== "." ? ext : ""); fs.renameSync(f, path.join(DIR, name)); try { fs.unlinkSync(gotOf(id)); } catch (e) {}
+    const name = id + (ext && ext !== "." ? ext : ""); fs.renameSync(f, path.join(DIR, name)); try { fs.unlinkSync(gotOf(id)); } catch (e) {} faststart(name);
     res.json({ got, id: name, url: "/f/" + name, contentType: type, sizeBytes: total, name: String(req.query.name || "").slice(0, 160), type, size: total });
   }
   // Morceaux abandonnés depuis plus de 2 jours : supprimés
@@ -1810,7 +1833,7 @@ module.exports = function (app, { db, wrap, root }) {
   app.post("/api/c/upload", cauth, up.single("file"), wrap(async (req, res) => {
     let f = req.file;
     if (!f) return res.status(400).json({ error: "Aucun fichier reçu." });
-    f = await toM4a(f);
+    f = await toM4a(f); faststart(f.filename);
     res.json({ url: "/f/" + f.filename, name: String(f.originalname || "").slice(0, 160), type: f.mimetype, size: f.size });
   }));
   // Liste des groupes clients pour la messagerie de l’équipe
