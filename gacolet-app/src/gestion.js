@@ -1366,7 +1366,15 @@ module.exports = function (app, { db, wrap, root }) {
   app.get("/f/:name", (req, res) => {
     const n = path.basename(req.params.name);
     if (!/^[a-f0-9]{32}(\.[a-z0-9]{1,7})?$/.test(n)) return res.status(404).end();
-    res.sendFile(path.join(DIR, n), err => { if (err && !res.headersSent) res.status(404).end(); });
+    const fin = err => { if (err && !res.headersSent) res.status(404).end(); };
+    const orig = path.join(DIR, n);
+    if (!fs.existsSync(orig)) return res.sendFile(path.join(root, "cache", "videos", n), fin);   // copie légère d'une vidéo
+    // Lecture dans l'appli Apple (AVPlayer) : la copie légère si elle est prête (Matis, 28/12/2026 : « ça rame toujours »).
+    // Les téléchargements (fichier d'origine, montage) gardent l'original.
+    if (/AppleCoreMedia/i.test(req.get("user-agent") || "") && /\.(mp4|mov|m4v)$/i.test(n) && app.locals.copieLegere) {
+      const l = app.locals.copieLegere("/f/" + n); if (l) return res.sendFile(l, fin);
+    }
+    res.sendFile(orig, fin);
   });
 
   // ---------- Espace client : accueil, validations, groupe de discussion avec l’agence, idées et médias ----------

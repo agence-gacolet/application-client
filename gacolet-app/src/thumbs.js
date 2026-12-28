@@ -19,7 +19,9 @@ module.exports = function (app, { root }) {
   // Fichiers de Metricool, ou fichiers déposés sur ce serveur (/f/…), lus alors sur le disque
   const LOCAL = /^\/f\/([a-f0-9]{32}(?:\.[a-z0-9]{1,7})?)$/, UPL = path.join(root, "uploads", "gestion");
   const OK_URL = u => /^https:\/\/static\.metricool\.com\/[^\s"<>]+$/.test(u) || LOCAL.test(u);
-  const localFile = u => { const m = String(u).match(LOCAL); return m ? path.join(UPL, m[1]) : ""; };
+  // Fichier du serveur : déposé (uploads/gestion) ou copie légère d'une vidéo (cache/videos, même forme d'adresse /f/…)
+  const VDIR = path.join(root, "cache", "videos");
+  const localFile = u => { const m = String(u).match(LOCAL); if (!m) return ""; const a = path.join(UPL, m[1]); if (fs.existsSync(a)) return a; const b = path.join(VDIR, m[1]); return fs.existsSync(b) ? b : a; };
   const isVideo = u => /\.(mp4|mov|webm|m4v)(\?|$)/i.test(u);
   const WIDTHS = [240, 480, 720, 1080, 1440];
   const fileOf = (u, w) => path.join(DIR, crypto.createHash("sha1").update(u).digest("hex") + "-" + w + ".webp");
@@ -86,9 +88,10 @@ module.exports = function (app, { root }) {
   // Certaines vidéos arrivent à 20 Mbit/s : en 4G le téléphone n'arrive pas à suivre (écran noir). Le serveur en prépare une copie
   // allégée (1080 de large au plus, 4 Mbit/s au plus, index au début), une à la fois, en arrière-plan.
   // GET /api/video?u=<adresse> : la copie légère si elle est prête, sinon redirection vers l'original (et la copie se prépare).
-  const VDIR = path.join(root, "cache", "videos");
   fs.mkdirSync(VDIR, { recursive: true });
-  const vfile = u => path.join(VDIR, crypto.createHash("sha1").update(u).digest("hex") + ".mp4");
+  // Nom en 32 caractères : la copie se sert aussi à l'adresse /f/<nom>.mp4, comme un fichier déposé (appli 1.0 comprise)
+  const vfile = u => path.join(VDIR, crypto.createHash("sha1").update(u).digest("hex").slice(0, 32) + ".mp4");
+  const estCopie = f => path.dirname(f) === VDIR;
   const vpending = new Map(), vqueue = []; let vrun = false;
   function ffm(args, ms){ return new Promise((res, rej) => {
     const p = spawn(ffmpeg, ["-v", "error", "-y", ...args]); const err = []; p.stderr.on("data", d => err.push(d));
@@ -98,6 +101,7 @@ module.exports = function (app, { root }) {
   async function legere(u){
     const f = vfile(u); if (fs.existsSync(f)) return f;
     let src = localFile(u), tmpSrc = "";
+    if (src && estCopie(src)) return src;
     if (src && !fs.existsSync(src)) throw new Error("fichier absent");
     if (!src){ tmpSrc = path.join(VDIR, crypto.randomBytes(6).toString("hex") + ".src"); await download(u, tmpSrc); src = tmpSrc; }
     const tmp = f + ".tmp.mp4", tmp2 = f + ".copie.mp4";
@@ -119,9 +123,14 @@ module.exports = function (app, { root }) {
     p.catch(e => console.error("Vidéo légère :", e.message)); vpending.set(u, p); return p;
   }
   app.locals.prepVideo = u => { prepVideo(u).catch(() => {}); };
+  /** Copie légère prête : son chemin ; sinon null (et elle se prépare). */
+  app.locals.copieLegere = u => { if (!ffmpeg || !OK_URL(u) || !isVideo(u)) return null; const lf = localFile(u); if (lf && estCopie(lf)) return lf;
+    const f = vfile(u); if (fs.existsSync(f)) return f; prepVideo(u).catch(() => {}); return null; };
+  /** Adresse /f/… de la copie légère si elle est prête, sinon l'adresse d'origine. */
+  app.locals.adresseLegere = u => { const f = app.locals.copieLegere(u); return f ? "/f/" + path.basename(f) : u; };
   app.get("/api/video", (req, res) => {
     const u = String(req.query.u || ""); if (!OK_URL(u) || !isVideo(u)) return res.status(400).end();
-    const f = vfile(u);
+    const lf = localFile(u); const f = lf && estCopie(lf) ? lf : vfile(u);
     if (fs.existsSync(f)){ const now = new Date(); try { fs.utimesSync(f, now, now); } catch (e) {}
       return res.sendFile(f, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } }); }
     prepVideo(u).catch(() => {});

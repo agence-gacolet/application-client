@@ -98,7 +98,9 @@ app.get("/api/me", mw(auth), wrap(async (req, res) => {
     reviewDecision(c.metricool_blog_id, p.id, p.review, d.status, d.note, p.date).then(ok => { if (ok && app.locals.retourMetricool) return app.locals.retourMetricool("d" + d.id, "reporté"); }).catch(e => console.error("reviewDecision", e.message)); } }
   posts = posts.map(({ review, ...p }) => {
     const d = last[p.id];
-    return { ...p, status: d ? d.status : p.published ? "ok" : "wait", note: d ? d.note || "" : "", decidedBy: d ? d.prenom + " " + d.nom : "", decidedAt: d ? d.created_at : "" };
+    // Vidéos à valider : copie légère du serveur dès qu'elle est prête (lecture instantanée, Matis 28/12/2026)
+    const media = !p.published && Array.isArray(p.media) && app.locals.adresseLegere ? p.media.map(m => m && m.video ? Object.assign({}, m, { url: app.locals.adresseLegere(m.url) }) : m) : p.media;
+    return { ...p, media, status: d ? d.status : p.published ? "ok" : "wait", note: d ? d.note || "" : "", decidedBy: d ? d.prenom + " " + d.nom : "", decidedAt: d ? d.created_at : "" };
   });
 
   if (app.locals.warmThumbs) app.locals.warmThumbs(posts.filter(p => p.status !== "ok")); /* miniatures prêtes avant qu’on ouvre À valider */
