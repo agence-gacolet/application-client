@@ -82,8 +82,56 @@ module.exports = function (app, { root }) {
     p.on("close", code => res.json(Object.assign(info, { code, sortie: out.slice(0, 160) }))); p.on("error", e => res.json(Object.assign(info, { erreur: e.message })));
   });
 
+  // ---------- Vidéos légères pour la lecture (Matis, 28/12/2026 : « il faut que toutes les vidéos se lancent instantanément ») ----------
+  // Certaines vidéos arrivent à 20 Mbit/s : en 4G le téléphone n'arrive pas à suivre (écran noir). Le serveur en prépare une copie
+  // allégée (1080 de large au plus, 4 Mbit/s au plus, index au début), une à la fois, en arrière-plan.
+  // GET /api/video?u=<adresse> : la copie légère si elle est prête, sinon redirection vers l'original (et la copie se prépare).
+  const VDIR = path.join(root, "cache", "videos");
+  fs.mkdirSync(VDIR, { recursive: true });
+  const vfile = u => path.join(VDIR, crypto.createHash("sha1").update(u).digest("hex") + ".mp4");
+  const vpending = new Map(), vqueue = []; let vrun = false;
+  function ffm(args, ms){ return new Promise((res, rej) => {
+    const p = spawn(ffmpeg, ["-v", "error", "-y", ...args]); const err = []; p.stderr.on("data", d => err.push(d));
+    const t = setTimeout(() => p.kill("SIGKILL"), ms);
+    p.on("close", (code, sig) => { clearTimeout(t); code === 0 ? res() : rej(new Error("ffmpeg " + (sig || code) + " " + Buffer.concat(err).toString().slice(0, 160))); });
+    p.on("error", e => { clearTimeout(t); rej(e); }); }); }
+  async function legere(u){
+    const f = vfile(u); if (fs.existsSync(f)) return f;
+    let src = localFile(u), tmpSrc = "";
+    if (src && !fs.existsSync(src)) throw new Error("fichier absent");
+    if (!src){ tmpSrc = path.join(VDIR, crypto.randomBytes(6).toString("hex") + ".src"); await download(u, tmpSrc); src = tmpSrc; }
+    const tmp = f + ".tmp.mp4", tmp2 = f + ".copie.mp4";
+    try {
+      const taille = fs.statSync(src).size; if (taille > 400 * 1024 * 1024) throw new Error("trop lourde");
+      await ffm(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='min(1080,iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-maxrate", "4M", "-bufsize", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-threads", "2", "-movflags", "+faststart", tmp], 20 * 60000);
+      // Déjà légère : la copie réencodée n'apporte rien, on garde l'original avec l'index au début
+      if (fs.statSync(tmp).size > taille * 0.85){ await ffm(["-i", src, "-map", "0", "-c", "copy", "-movflags", "+faststart", tmp2], 5 * 60000).then(() => fs.renameSync(tmp2, tmp)).catch(() => {}); }
+      fs.renameSync(tmp, f); return f;
+    } finally { for (const x of [tmp, tmp2, tmpSrc]) if (x) try { fs.unlinkSync(x); } catch (e) {} }
+  }
+  function vnext(){ if (vrun || !vqueue.length) return; const j = vqueue.shift(); vrun = true;
+    legere(j.u).then(j.res, j.rej).finally(() => { vrun = false; vnext(); }); }
+  function prepVideo(u){
+    if (!ffmpeg || !OK_URL(u)) return Promise.reject(new Error("non")); const f = vfile(u); if (fs.existsSync(f)) return Promise.resolve(f);
+    if (vpending.has(u)) return vpending.get(u);
+    const p = new Promise((res, rej) => { vqueue.push({ u, res, rej }); vnext(); }).finally(() => vpending.delete(u));
+    p.catch(e => console.error("Vidéo légère :", e.message)); vpending.set(u, p); return p;
+  }
+  app.locals.prepVideo = u => { prepVideo(u).catch(() => {}); };
+  app.get("/api/video", (req, res) => {
+    const u = String(req.query.u || ""); if (!OK_URL(u) || !isVideo(u)) return res.status(400).end();
+    const f = vfile(u);
+    if (fs.existsSync(f)){ const now = new Date(); try { fs.utimesSync(f, now, now); } catch (e) {}
+      return res.sendFile(f, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } }); }
+    prepVideo(u).catch(() => {});
+    res.setHeader("Cache-Control", "no-store"); res.redirect(302, u);
+  });
+  // Copies plus servies depuis 45 jours : effacées
+  setInterval(() => { try { const lim = Date.now() - 45 * 86400000; fs.readdirSync(VDIR).forEach(n => { const p = path.join(VDIR, n); if (fs.statSync(p).mtimeMs < lim) fs.unlinkSync(p); }); } catch (e) {} }, 12 * 3600000).unref();
+
   // Préparation en arrière-plan dès que les publications sont lues (le client trouve les miniatures prêtes)
   app.locals.warmThumbs = posts => { if (!sharp) return;
     (posts || []).forEach(p => (p.media || []).forEach((m, i) => { if (!OK_URL(m.url)) return; if (m.video && !ffmpeg) return;
-      build(m.url, 480).catch(() => {}); if (m.video) build(m.url, 1080).catch(() => {}); else if (i === 0) build(m.url, 1440).catch(() => {}); })); };
+      build(m.url, 480).catch(() => {}); if (m.video) { build(m.url, 1080).catch(() => {}); prepVideo(m.url).catch(() => {}); } else if (i === 0) build(m.url, 1440).catch(() => {}); })); };
 };
