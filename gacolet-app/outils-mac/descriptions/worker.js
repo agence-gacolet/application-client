@@ -253,6 +253,59 @@ async function reponsesTick() {
   finally { setTimeout(reponsesTick, 10000); }
 }
 
+// ---------- Charte graphique en PDF (Matis, 28/12/2026) ----------
+// Pages rendues sur place (pdf-outil.swift, PDFKit), lues par Claude Code : couleurs, polices, règles en bref, place des logos ;
+// chaque logo est ensuite découpé en PNG haute définition (fond transparent quand le PDF n'en a pas) et envoyé au serveur.
+let OUTIL = "";
+async function outilPdf() {
+  const src = path.join(HERE, "pdf-outil.swift"), bin = path.join(os.homedir(), ".gacolet", "pdf-outil");
+  const vieux = !fs.existsSync(bin) || fs.statSync(bin).mtimeMs < fs.statSync(src).mtimeMs;
+  if (vieux) { fs.mkdirSync(path.dirname(bin), { recursive: true }); await run("swiftc", ["-O", src, "-o", bin], { timeout: 300000 }); }
+  return OUTIL = bin;
+}
+async function lireCharte(it) {
+  const t0 = Date.now(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "gacolet-charte-"));
+  try {
+    await api("POST", "/api/g-charte-file/" + it.id + "/claim");
+    log("charte prise", it.id, it.client, it.nom);
+    const pdf = path.join(dir, "charte.pdf"); await download(BASE + it.url, pdf);
+    const outil = await outilPdf();
+    const [faites, total] = String(await run(outil, ["pages", pdf, dir, "30", "1400"], { timeout: 180000 })).trim().split(/\s+/).map(Number);
+    if (!faites) throw new Error("PDF illisible.");
+    const pages = fs.readdirSync(dir).filter(f => /^page\d+\.png$/.test(f)).sort();
+    const q = [
+      "Tu lis la charte graphique de « " + it.client + " » pour l'Agence Gacolet. Ses pages sont rendues en images dans le dossier courant : " + pages.join(", ") + (total > faites ? " (les " + faites + " premières pages sur " + total + ")" : "") + ". Lis-les toutes avec l'outil Read.",
+      "Relève uniquement ce qui est écrit ou montré dans la charte, n'invente rien :",
+      "- couleurs : chaque couleur de la charte, code hexadécimal exact s'il est écrit (sinon relevé sur l'image), son nom dans la charte et son rôle (principale, secondaire, accent, fond, texte…) ;",
+      "- principale et accent : les deux couleurs qui représentent le mieux la marque ;",
+      "- polices : nom exact et usage (titres, textes…) ; titres : la police des titres ;",
+      "- règles : l'essentiel de la charte en phrases courtes en français, utiles pour créer un visuel (zone de protection, tailles minimales, interdits, usages sur fond clair ou sombre, ton). Au plus 10, sans superlatifs ni tirets longs ;",
+      "- logos : chaque version différente du logo (principal, horizontal, vertical, monochrome, blanc, icône seule…), une fois chacune, là où elle est la plus nette et seule (pas sur une maquette, pas avec des cotes ou des flèches). Donne la page et le cadre serré autour du logo en fractions de la page (x, y depuis le coin haut gauche, l et h), entre 0 et 1.",
+      "Réponds uniquement par un objet JSON, sans texte autour : {\"principale\": \"#RRGGBB\", \"accent\": \"#RRGGBB\", \"titres\": \"…\", \"couleurs\": [{\"hex\": \"#RRGGBB\", \"nom\": \"…\", \"role\": \"…\"}], \"polices\": [{\"nom\": \"…\", \"usage\": \"…\"}], \"regles\": [\"…\"], \"logos\": [{\"nom\": \"Logo principal\", \"page\": 1, \"x\": 0.1, \"y\": 0.2, \"l\": 0.3, \"h\": 0.1}]}",
+    ].join("\n");
+    const r = json(await claudeLibre(q, dir, "Read", 12), "couleurs");
+    const logos = [];
+    for (const [i, l] of (Array.isArray(r.logos) ? r.logos : []).slice(0, 8).entries()) {
+      const n = Number(l.page), v = [l.x, l.y, l.l, l.h].map(Number);
+      if (!(n >= 1 && n <= faites) || v.some(x => !(x >= 0 && x <= 1)) || v[2] < 0.01 || v[3] < 0.01) continue;
+      const f = path.join(dir, "logo" + (i + 1) + ".png");
+      try { await run(outil, ["logo", pdf, String(n), ...v.map(String), f], { timeout: 120000 }); logos.push({ nom: String(l.nom || "Logo"), url: await envoie(f) }); }
+      catch (e) { log("logo non découpé", it.id, i + 1, e.message); }
+    }
+    await api("POST", "/api/g-charte-file/" + it.id, { resultat: Object.assign({}, r, { logos }) });
+    log("charte lue", it.id, it.client, logos.length + " logo(s)", Math.round((Date.now() - t0) / 1000) + " s");
+  } catch (e) {
+    if (/Déjà prise|409/.test(e.message)) return;
+    log("charte en échec", it.id, e.message, e.err ? String(e.err).slice(0, 300) : "");
+    await api("POST", "/api/g-charte-file/" + it.id, { error: "Le Mac n'a pas pu lire la charte : " + e.message.slice(0, 200) }).catch(() => {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+async function charteTick() {
+  try { const q = await api("GET", "/api/g-charte-file"); for (const it of q.items || []) await lireCharte(it); }
+  catch (e) { if (!/ 404 /.test(e.message)) log("file des chartes illisible :", e.message); }
+  finally { setTimeout(charteTick, 15000); }
+}
+
 // Garde-fou : si la boucle des descriptions n'a pas tourné depuis 45 min, le programme s'arrête et launchd le relance (KeepAlive).
 setInterval(() => { if (Date.now() - vu > 45 * 60000) { log("boucle figée depuis 45 min : redémarrage"); process.exit(1); } }, 60000);
-log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000); setTimeout(reponsesTick, 3000);
+log("démarrage, serveur", BASE); tick(); setTimeout(mediaTick, 5000); setTimeout(retoursTick, 10000); setTimeout(reponsesTick, 3000); setTimeout(charteTick, 7000);
